@@ -4,7 +4,7 @@ Dotler includes a pure-Rust remote Git and HTTP engine (`gix` + `ureq`). You can
 
 ## 1. Supported URL Formats & Provider Prefixes
 
-Both `dotler git <ls|clone|install>` and `dotler vault from git <url>` share the same URL parser. You can pass full URLs or provider prefixes (both shorthand and full names are supported):
+Both `dotler git <ls|clone|install>` and `dotler vault from git <url>` share the same URL parser. You can pass full URLs (`https://`, `http://`, `file://`, or local Git paths) or provider prefixes (both shorthand and full names are supported):
 
 | Provider | Shorthand Prefix | Full Name Prefix | Example | Expands To |
 | :--- | :--- | :--- | :--- | :--- |
@@ -14,12 +14,12 @@ Both `dotler git <ls|clone|install>` and `dotler vault from git <url>` share the
 | **SourceHut** | `srht:` | `sourcehut:` | `srht:~user/dots` or `sourcehut:~user/dots` | `https://git.sr.ht/~user/dots` |
 | **Bitbucket** | `bb:` | `bitbucket:` | `bb:user/dots` or `bitbucket:user/dots` | `https://bitbucket.org/user/dots.git` |
 
-### Subdirectory Targeting
+### Subdirectory & Branch Targeting
 
-If a repository contains multiple `dotler.toml` manifests in subdirectories, append `/<subpath>` to the repository URL:
+If a monorepo contains multiple `dotler.toml` manifests in subdirectories, append `/<subpath>` to the repository URL, and use `-b` / `--branch` to target a specific Git branch:
 
 ```sh
-dotler git ls github:user/dots/profiles/work
+dotler git ls github:user/dots/profiles/work -b macos-theme
 ```
 
 ## 2. Inspect a Remote Repository (`git ls`)
@@ -28,40 +28,46 @@ Preview the `dotler.toml` manifests, group names, target paths, and vault status
 
 ```sh
 dotler git ls gh:user/dotfiles
+dotler git ls gh:user/dotfiles -b laptop --json
 ```
 
-## 3. Clone into Your Dotler Repository (`git clone`)
+## 3. Clone into Local Management (`git clone`)
 
-Copy selected groups (or an entire remote dotler repository) into your local dotler repository and merge their group definitions into your local `dotler.toml`:
+Clone a remote dotler repository (or selected groups/subtrees) into `./<repo-name>` in your current directory (inside `~`) and automatically register it in `~/.config/dotler/config.toml`:
 
 ```sh
-# Clone all groups into a new or existing local repository
+# Clone all groups into ./dotfiles
 dotler git clone gh:user/dotfiles
 
-# Clone only specific groups
-dotler git clone gh:user/dotfiles nvim zsh
+# Clone only specific groups, renaming 'nvim' to 'my-nvim' locally
+dotler git clone gh:user/dotfiles nvim:my-nvim zsh
+
+# Preview clone plan from a specific branch without writing changes
+dotler git clone gh:user/dotfiles -b minimal --dry-run
 ```
 
-- **Cross-Vault Re-Keying**: If the remote repository contains encrypted `.dotler.enc` or `.dotler.fenc` files encrypted under a different vault, `dotler git clone` decrypts them in memory using the source vault passphrase and re-encrypts them under your local repository's vault key without writing intermediate plaintext to disk.
+- **Group aliasing (`<remote_group>:<local_alias>`)**: Renames both the `[<group>]` section in `dotler.toml` and its `<group>/` directory inside the cloned repository.
+- **Cross-vault re-keying**: If the remote repository contains encrypted `.dotler.enc` or `.dotler.fenc` files under a different vault and you specify `-r <local_repo>` pointing to a local vault, `dotler git clone` decrypts them in memory using the source vault passphrase and re-encrypts them under the local vault key without writing intermediate plaintext to disk.
 
 ## 4. Install Directly to Your System (`git install` & `git uninstall`)
 
-Deploy specific dotfile groups from a remote repository directly to your OS paths without setting up a local dotler repository:
+Deploy specific dotfile groups from a remote repository directly to your OS paths without keeping a local dotler repository:
 
 ```sh
-# Install specific groups from a remote repository
+# Install specific groups (or dotted subtrees) from a remote repository
 dotler git install gh:user/dotfiles nvim ghostty
 
-# Override the destination path for a single group
-dotler git install gh:user/dotfiles nvim --path ~/.config/nvim-test
+# Override the destination directory or target branch/device profile
+dotler git install gh:user/dotfiles nvim --path ~/.config/nvim-test -b nightly -d laptop
 ```
 
-Before overwriting any existing file on your system, `dotler git install` snapshots the original file into `~/.config/dotler/backups/` and records the installation in `~/.config/dotler/state.db`.
+- **Encrypted & templated remote files**: If the selected remote groups contain `.dotler.enc` / `.dotler.fenc` archives or `tpl` rules, `dotler git install` unlocks the remote vault in memory and renders `{{ $HOME }}` to your local home directory during installation.
+- **Write-ahead backups**: Before overwriting any existing file on your system, `dotler git install` snapshots the original file into `~/.config/dotler/backups/` and records the installation in `~/.config/dotler/state.db`.
 
 To remove installed remote files and restore your original backups:
 
 ```sh
-# Roll back specific installed groups (or all installed groups if omitted)
+# Roll back specific installed groups (or omit groups to roll back all installed groups)
 dotler git uninstall nvim
 dotler git uninstall
 ```

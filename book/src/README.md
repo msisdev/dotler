@@ -3,13 +3,13 @@
 > **Warning: Experimental / Pre-Release**
 > `dotler` is currently under active experimentation and has **not** been officially released yet. Commands, configuration formats, and behavior may change without notice.
 
-**dotler** is a dotfile manager.
+**dotler** is a deterministic dotfile manager with selective encryption, symlink-free file synchronization, pure-Rust Git sharing, and built-in AI/MCP tooling.
 
-A dotfile manager collects configuration files (= dotfiles) scattered across your file system into a single Git repository so you can deploy them across your machines.
+A dotfile manager collects configuration files scattered across your file system into a single Git repository so you can version, share, and deploy them across machines without brittle symlink chains.
 
 ## Features
 
-**Configuration**
+**Deterministic Configuration & Selection**
 ```toml
 # dotler.toml
 
@@ -19,14 +19,14 @@ os-mac = "~/.config/ghostty"
 os-win = "~/.config/ghostty"
 files = """
 *
+!*.log
 """
 ```
-- Select dotfiles in `./dotler.toml`.
-- `dotler import` to import dotfiles from file system to dotler directory.
-- `dotler export` to export dotfiles from dotler directory to file system.
+- Declare device and OS target paths (`~` / `~/...` or project-local `.` / `./...`) and `.gitignore`-style selection rules in a single `./dotler.toml` ([Configuration & Selection Rules](./guide/configuration.md)).
+- Organize nested workspaces with dotted sub-groups (`[vault.sleep]`) that derive OS paths automatically from their parent group.
+- Validate configurations (`dotler check`), inspect 3-way sync state (`dotler status`), sync files (`dotler import` / `dotler export`), and reconcile formats or clean up orphans (`dotler tidy`) ([Syncing, Status & Tidy](./guide/sync-and-tidy.md)).
 
-
-**Encryption & Home Path Templates**
+**Selective Encryption & Home Path Templates**
 ```toml
 # dotler.toml
 
@@ -41,29 +41,23 @@ os-win = "~/AppData/Roaming/GitHub CLI"
 files = """
 config.yml tpl
 hosts.yml enc
+tokens/* enc=full
 """
 ```
-- Protect your files with a passphrase (`dotler vault init`).
-- Share or align a vault across multiple repositories or devices via `dotler vault from file`, `dotler vault from git`, or `dotler vault from url` (TOML or JSON).
-- Mark files with the `enc` attribute in `./dotler.toml` so `dotler import` and `dotler export` encrypt and decrypt them automatically.
-- Mark UTF-8 text files with the `tpl` attribute (or `enc tpl`) for reversible `{{ $HOME }}` <-> OS home directory substitution across machines.
-
+- Protect sensitive files in public repositories using envelope encryption (`XChaCha20-Poly1305` + `Argon2id`) with a 12-word recovery mnemonic (`dotler vault init`, `dotler vault rotate <password|recovery|key>`, `dotler vault recover`) ([Vault & Encryption](./guide/vault-and-encryption.md)).
+- Choose content-only encryption (`enc` / `enc=cont` -> `.dotler.enc`) or full path-and-content encryption (`enc=full` -> `<32-hex>.dotler.fenc`) per rule.
+- Share or align vaults across repositories and machines via `dotler vault from <file|git|url>`, backed by multi-vault OS keyring isolation (or opt out via `use_keyring = false`).
+- Mark UTF-8 text files with `tpl` (combinable with `enc` or `enc=full`) for reversible `{{ $HOME }}` <-> OS home directory substitution across machines.
 
 **Git Sharing (No `git` Binary Required)**
-- Publish your dotler repository to Git (`gh:`/`github:`, `gl:`/`gitlab:`, `cb:`/`codeberg:`, `srht:`/`sourcehut:`, `bb:`/`bitbucket:`, or full HTTPS URLs).
-- `dotler git clone` copies dotfiles from a remote repository into your local dotler directory.
-- `dotler git install` deploys dotfiles from a remote repository directly to your OS paths (with automatic backup & `dotler git uninstall` rollback).
-- Built-in pure-Rust Git & HTTP engine works even when `git` is not installed on your system.
-- Recognizes `dotler.toml` at any depth of the repository.
-
+- Inspect, clone, and install dotfile groups from remote repositories (`gh:`/`github:`, `gl:`/`gitlab:`, `cb:`/`codeberg:`, `srht:`/`sourcehut:`, `bb:`/`bitbucket:`, or HTTPS URLs) using a built-in pure-Rust Git and HTTP engine ([Git & Remote Sharing](./guide/git-sharing.md)).
+- `dotler git clone` clones all or selected groups (with optional `group:alias` renaming and automatic cross-vault re-keying).
+- `dotler git install` deploys remote groups directly to your OS paths with automatic write-ahead backups and one-command rollback (`dotler git uninstall`).
 
 **AI-Ready**
-- AI hint (`dotler ai`)
-- Built-in AI onboarding hints in `dotler.toml` and `dotler init`.
-- AI-friendly terminal output (`--json`).
-- Built-in MCP server (`dotler mcp`).
-
-
+- One-shot operational briefing (`dotler ai`) and built-in onboarding hints in `dotler.toml` and `dotler init` ([AI Support](./getting-started/ai-support.md)).
+- Structured JSON output (`--json`), non-destructive simulation (`--dry-run`), and deterministic exit codes (`0`–`4`) ([CLI & Exit Codes](./reference/cli.md)).
+- Built-in Model Context Protocol server (`dotler mcp`) with zero-secret-leakage guardrails.
 
 ---
 *This project was generated with AI.*

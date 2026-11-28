@@ -10,5 +10,11 @@
 
 # Guide
 
+- [Configuration & Selection Rules](./guide/configuration.md)
+- [Syncing, Status & Tidy](./guide/sync-and-tidy.md)
 - [Vault & Encryption](./guide/vault-and-encryption.md)
 - [Git & Remote Sharing](./guide/git-sharing.md)
+
+# Reference
+
+- [CLI & Exit Codes](./reference/cli.md)

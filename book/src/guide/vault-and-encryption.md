@@ -1,6 +1,6 @@
 # Vault & Encryption
 
-Dotler provides built-in end-to-end file encryption (`XChaCha20-Poly1305` + `Argon2id`) so you can safely commit sensitive configuration files alongside public dotfiles in the same Git repository.
+Dotler provides built-in end-to-end envelope encryption (`XChaCha20-Poly1305` + `Argon2id`) so you can safely commit sensitive configuration files alongside public dotfiles in the same Git repository.
 
 ## 1. Initialize a New Vault
 
@@ -8,11 +8,14 @@ Inside your dotler repository, run:
 
 ```sh
 dotler vault init
+
+# Optional: store a plaintext passphrase reminder in dotler.toml
+dotler vault init --hint "personal master key"
 ```
 
-- Prompts for a master passphrase (or offers to reuse the passphrase already stored in your OS keyring).
-- Generates a random 256-bit Data Encryption Key (`DEK`) and a **12-word recovery mnemonic**.
-- Writes `vault_id`, `password_slot`, `recovery_slot`, and an optional `vault_hint` (`--hint "..."`) to the top of `dotler.toml`.
+- Prompts for a master passphrase (or offers to reuse an existing passphrase from `DOTLER_PASSPHRASE` or your OS keyring; pass `--password-stdin` in scripts).
+- Generates a random 256-bit master `VaultKey` and a **12-word BIP-39 recovery mnemonic**.
+- Writes `vault_id`, `password_slot`, `recovery_slot`, and optional `vault_hint` to the top of `dotler.toml`.
 
 > **Important**: Store your 12-word recovery mnemonic in a safe place. If you forget your passphrase, `dotler vault recover` is the only way to unlock the vault.
 
@@ -68,7 +71,7 @@ dotler vault from file ~/other-dotfiles
 dotler vault from file ./vault.json
 ```
 
-In all three subcommands (`file`, `git`, `url`), any `[<group>]` sections in the source file are ignored. If the imported `vault_id` is already registered in your OS keyring, `dotler vault from` unlocks `password_slot` without prompting; otherwise it prompts for the passphrase, verifies `password_slot`, and stores the `vault_id` entry in your OS keyring before writing the vault configuration to the target `dotler.toml`. If the target repository already has `.dotler.enc` or `.dotler.fenc` files encrypted under a different vault, `dotler vault from` automatically decrypts them with the previous vault key and re-encrypts them in memory under the newly imported vault before atomically updating `dotler.toml`.
+In all three subcommands (`file`, `git`, `url`), any `[<group>]` sections in the source file are ignored (and `--password-stdin` / `--hint "..."` are supported). If `use_keyring = true` and the imported `vault_id` is already registered in your OS keyring, `dotler vault from` unlocks `password_slot` without prompting; otherwise it prompts for the passphrase, verifies `password_slot`, and stores the `vault_id` entry in your OS keyring (when `use_keyring = true`) before writing to `dotler.toml`. If the target repository already has `.dotler.enc` or `.dotler.fenc` files encrypted under a different vault, `dotler vault from` automatically decrypts them with the previous vault key and re-encrypts them in memory under the newly imported vault before atomically updating `dotler.toml`.
 
 ## 3. Encrypting & Decrypting Files (`enc` / `enc=cont` & `enc=full`)
 
@@ -88,13 +91,13 @@ config tpl
 ```
 
 - `enc` / `enc=cont` (Content Encryption): Stores `<group>/<rel_path>.dotler.enc` in the repository while keeping relative paths readable.
-- `enc=full` (Full Path + Content Encryption): Stores `<group>/<32-hex>.dotler.fenc` flattened at the group root with the original relative path encrypted inside the archive (use wildcard or directory rules such as `* enc=full` or `*.pem enc=full` so literal filenames do not appear in `dotler.toml`; `dotler check` emits a hint if a literal filename is written directly with `enc=full`).
+- `enc=full` (Full Path + Content Encryption): Stores `<group>/<32-hex>.dotler.fenc` flattened at the group root with a keyed `BLAKE3` filename token bound via `XChaCha20-Poly1305` AAD and the original relative path encrypted inside the payload. Prefer wildcard or directory rules such as `* enc=full` or `*.pem enc=full` so literal filenames do not appear in `dotler.toml` (`dotler check` warns if a literal filename is written directly with `enc=full`).
 - `dotler import` & `dotler export`: Automatically encrypt and decrypt `.dotler.enc` and `.dotler.fenc` files (restoring original nested subdirectories on `export`).
 - `dotler tidy`: Converts existing repository files in place across plaintext, `.dotler.enc`, and `.dotler.fenc` whenever selection rules change (and automatically migrates legacy `.enc` / `.fenc` archives whose header matches `vault_id`), pruning empty subdirectories automatically.
 
 ### Project-Local File Encryption (`.` / `./...`)
 
-You can also anchor a group path to the current working directory using `.` or `./...` (for example, to encrypt `.env` files inside a project repository while leaving the rest of the project untouched):
+You can anchor a group path to the current working directory using `.` or `./...` (for example, to encrypt `.env` files inside a project repository while leaving the rest of the project untouched):
 
 ```toml
 [secrets]
@@ -132,9 +135,15 @@ files = "* enc=full"
 - **Most-specific sub-group wins**: Files under `./notes/sleep` are delegated to `[vault.sleep]` (`vault/sleep/<32-hex>.dotler.fenc`), while root files and unlisted folders fall back to `[vault]` (`vault/<32-hex>.dotler.fenc`).
 - **Subtree commands & in-place relocation**: Running `dotler import vault` or `dotler status vault` targets `[vault]` and all `vault.*` sub-groups together, and running `dotler tidy` after adding or removing a sub-group relocates existing archives across `vault/` and `vault/<sub...>/` without losing data.
 
-## 4. OS Keyring Integration
+## 4. OS Keyring & Passphrase Resolution
 
-Dotler automatically provisions your master passphrase in your operating system's native credential manager (macOS Keychain, Linux Secret Service / Keyutils, Windows Credential Manager) at vault and repository lifecycle boundaries (`dotler init`, `dotler vault init`, `dotler vault from`, `dotler vault rotate <password|recovery|key>`, `dotler vault recover`) so `import`, `export`, and `tidy` run without prompting every time. Keys are isolated per `vault_id` (so multiple independent repositories with distinct passphrases coexist without conflict), with automatic fallback to the global `default` slot:
+By default (`use_keyring = true` in `~/.config/dotler/config.toml`), Dotler provisions your master passphrase in your operating system's native credential manager at vault and repository lifecycle boundaries (`dotler init`, `dotler vault init`, `dotler vault from`, `dotler vault rotate <password|recovery|key>`, `dotler vault recover`) so `import`, `export`, and `tidy` run with zero passphrase prompts:
+
+- **macOS**: Keychain (`/usr/bin/security`)
+- **Linux / Unix**: Native D-Bus Secret Service (`org.freedesktop.secrets`, e.g., GNOME Keyring / KDE Wallet—zero `secret-tool` binary dependency)
+- **Windows**: Windows Credential Manager (`Advapi32`)
+
+Keys are isolated per `vault_id` (`service = "dotler"`, `account = "<vault_id>"`) so multiple independent repositories with distinct passphrases coexist cleanly, with automatic fallback to the `default` slot:
 
 ```sh
 # Inspect vault_id and OS keyring readiness across registered repositories
@@ -144,14 +153,49 @@ dotler vault ls
 dotler vault init
 ```
 
+`dotler vault ls` reports one of the following `keyring_status` values per repository:
+
+| Status | Meaning |
+| :--- | :--- |
+| `vault_slot` | Dedicated `<vault_id>` slot in the OS keyring unlocks `password_slot` |
+| `default_fallback` | Global `default` keyring slot unlocks `password_slot` |
+| `mismatch` | Keyring holds an outdated passphrase for `<vault_id>` that fails verification |
+| `locked` | No matching passphrase is stored in the OS keyring (run `dotler vault init`) |
+| `disabled` | OS keyring usage is turned off via `use_keyring = false` in `config.toml` |
+| `no_vault` | Repository has no vault configured in `dotler.toml` |
+| `missing_repo` | Registered repository path or `dotler.toml` does not exist on disk |
+
+### 3-Tier Passphrase Supply Order
+
+Whenever Dotler needs to unlock a vault during `import`, `export`, `tidy`, `git clone`, or `git install`, it resolves the passphrase in order:
+
+1. **OS Keyring** (only when `use_keyring = true`): `<vault_id>` slot first, then `default` fallback slot.
+2. **Standard Input / Environment**: `--password-stdin` (on vault/init commands) or `DOTLER_PASSPHRASE`.
+3. **Interactive Terminal Prompt**: `*`-masked hidden TTY prompt (in non-interactive mode without Tier 1 or Tier 2, Dotler exits with code `4`).
+
+### Disabling OS Keyring (`use_keyring = false`)
+
+On shared hosts, headless servers, or high-security workstations where you never want passphrases stored in an OS keyring, set `use_keyring = false` in `~/.config/dotler/config.toml`:
+
+```toml
+use_keyring = false
+```
+
+When `use_keyring = false`:
+
+- Dotler **never reads from or writes to** the OS keyring across any command (`init`, `vault init`, `vault ls`, `vault from`, `vault rotate`, `vault recover`, `import`, `export`, `tidy`, `git clone`, `git install`).
+- Interactive commands prompt for your passphrase via hidden TTY input (`*`-masked).
+- Non-interactive scripts and CI jobs supply the passphrase via `DOTLER_PASSPHRASE` or `--password-stdin`.
+
 ## 5. Vault Rotation & Mnemonic Recovery
 
 ### Rotate Passphrase (`vault rotate password`)
 
-Re-wraps `password_slot` using your new passphrase without re-encrypting any `.dotler.enc` / `.dotler.fenc` files in the repository. By default, `dotler vault rotate password` updates all locally registered repositories that share the current passphrase and updates the OS keyring in one step:
+Re-wraps `password_slot` using your new passphrase without re-encrypting any `.dotler.enc` / `.dotler.fenc` files in the repository. By default, updates all locally registered repositories sharing the current passphrase (pass `-r <repo>` to scope to a single repository) and refreshes the OS keyring when `use_keyring = true`:
 
 ```sh
 dotler vault rotate password
+dotler vault rotate password --hint "new hint"
 ```
 
 ### Reissue Recovery Mnemonic (`vault rotate recovery`)
@@ -164,7 +208,7 @@ dotler vault rotate recovery
 
 ### Rotate Master Vault Key (`vault rotate key`)
 
-If you suspect the master vault key itself may have been compromised, generate a brand-new 256-bit master key (`vault_id`), passphrase slot, and 12-word recovery mnemonic, and automatically re-encrypt all `.dotler.enc` and `.dotler.fenc` files in memory across all locally registered repositories sharing the old `vault_id` before committing atomically to disk and updating the OS keyring:
+If you suspect the master vault key itself may have been compromised, generate a brand-new 256-bit master key (`vault_id`), passphrase slot, and 12-word recovery mnemonic, and automatically re-encrypt all `.dotler.enc` and `.dotler.fenc` files in memory across all locally registered repositories sharing the old `vault_id` before committing atomically to disk:
 
 ```sh
 dotler vault rotate key
@@ -175,5 +219,9 @@ dotler vault rotate key
 If you lose your passphrase, unlock the vault with your 12-word recovery mnemonic and set a new passphrase. Recovery automatically rotates `recovery_slot` and issues a brand-new 12-word recovery mnemonic (single-use mnemonic rotation):
 
 ```sh
+# Interactive masked prompts for 12-word mnemonic and new passphrase
 dotler vault recover
+
+# Or pass mnemonic / new passphrase non-interactively
+printf '%s\n' "$NEW_PASS" | dotler vault recover --mnemonic "word1 word2 ... word12" --password-stdin
 ```

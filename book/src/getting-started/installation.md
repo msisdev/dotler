@@ -18,9 +18,11 @@ irm https://msisdev.github.io/dotler/install.ps1 | iex
 
 Optional environment variables for `install.sh` / `install.ps1`:
 
-- `DOTLER_INSTALL_DIR`: Custom installation directory (default: `~/.local/bin`)
-- `DOTLER_VERSION`: Specific release tag to install, e.g., `v0.5.0` (default: `latest`)
+- `DOTLER_INSTALL_DIR`: Custom installation directory (default: `~/.local/bin` on Unix, `$HOME\.local\bin` on Windows)
+- `DOTLER_VERSION`: Specific release tag to install, e.g., `v0.10.0` (default: `latest`)
 - `DOTLER_LIBC`: Linux C library variant, `musl` (default, static) or `gnu`
+- `DOTLER_REPO`: GitHub `owner/name` override (default: `msisdev/dotler`)
+- `DOTLER_RELEASE_BASE_URL`: Custom release mirror base URL override
 
 ## Install with Cargo
 
@@ -52,7 +54,7 @@ dotler update --check
 dotler update
 
 # Update non-interactively or target a specific release tag
-dotler update -y --version v0.5.0
+dotler update -y --version v0.10.0
 ```
 
 - **Standalone installations (`~/.local/bin/dotler`)**: Downloads the platform release archive, verifies its `SHA-256` checksum, and atomically replaces the executable in place.
@@ -82,9 +84,9 @@ Download the archive matching your operating system and CPU architecture from [G
 
 ## Local Files (`~/.config/dotler/`)
 
-**dotler** stores machine-local state under `~/.config/dotler/`. Each file is created only when a write operation requires it:
+**dotler** stores machine-local state under `~/.config/dotler/`. Each file is created lazily only when a write operation requires it:
 
-- `config.toml`: Registered repository paths and default device names (created on `dotler init` or `dotler git clone`).
-- `state.db`: SQLite database tracking synced and installed files (created on `import`, `export`, `tidy`, or `git install`).
-- `backups/`: Original file backups before `dotler git install` overwrites local files.
-- `dotler.lock`: Process lock file used during command execution.
+- `config.toml`: Machine-local settings—`default_devices`, `default_repo`, `use_keyring` (`true` by default; set `false` to disable OS keyring integration), and `[repos]` paths (created on `dotler init` or `dotler git clone`). See [Configuration & Selection Rules](../guide/configuration.md#4-machine-local-configuration-configdotlerconfigtoml).
+- `state.db`: SQLite (`WAL`) ledger tracking synced files (`import` / `export` / `tidy`) and remote installations (`git install`).
+- `backups/`: Original file snapshots saved before `dotler git install` overwrites existing OS files.
+- `dotler.lock`: Exclusive process lock file used to serialize concurrent CLI and MCP operations.

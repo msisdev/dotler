@@ -1,4 +1,5 @@
 pub mod cipher;
+pub mod keyfile;
 pub mod keyring;
 pub mod mnemonic;
 pub mod passphrase;
@@ -91,8 +92,10 @@ pub fn random_u32() -> u32 {
 }
 
 pub use keyring::{
-    KEYRING_DEFAULT_USER, KEYRING_SERVICE_NAME, KeyringError, OsKeyring, PASSPHRASE_ENV_VAR,
-    PassphraseSource, ResolvedPassphrase, get_password, get_password_for_vault,
+    ActiveKeyStore, FileKeyStore, KEYRING_DEFAULT_USER, KEYRING_SERVICE_NAME, KeyringError,
+    OsKeyring, PASSPHRASE_ENV_VAR, PASSPHRASE_FILE_ENV_VAR, PASSWORD_FILE_MAX_BYTES,
+    PassphraseOptions, PassphraseSource, ResolvedPassphrase, get_password, get_password_for_vault,
+    read_password_file,
 };
 pub use vault::{
     ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_SALT_LEN, ARGON2_T_COST, BIP39_ENTROPY_BITS,

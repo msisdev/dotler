@@ -15,7 +15,7 @@ use crate::config::repo::{
 pub use crate::config::state::{ATOMIC_REPLACE_RETRIES, TMP_FILE_PREFIX, write_file_safe};
 use crate::config::state::{DotlerLockGuard, StateDb, SyncedFileRecord};
 use crate::core::context::CoreContext;
-use crate::core::vault_loader::{has_encrypted_rules, unlock_vault_if_needed};
+use crate::core::vault_loader::{has_encrypted_rules, unlock_vault_with_options};
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
     CONTENT_ENC_SUFFIX, EncryptedFile, FULL_ENC_SUFFIX, FullEncryptedFile,
@@ -622,11 +622,14 @@ pub fn run_import(
     let state_db = ctx.state_db.get()?;
 
     let needs_vault = has_encrypted_rules(&resolved.repo_config);
-    let vault_key = unlock_vault_if_needed(
+    let vault_key = unlock_vault_with_options(
         &resolved.repo_config,
-        local_cfg.use_keyring,
+        local_cfg,
+        ctx.password_file_override.as_deref(),
+        std::slice::from_ref(&resolved.repo_path),
         ctx.is_interactive,
         needs_vault,
+        None,
     )?;
 
     let mut sync_engine = SyncEngine::new(

@@ -1,18 +1,22 @@
 //! CLI handlers for `vault from <file|git|url>` external vault import and `.dotler.enc` / `.dotler.fenc` re-keying.
 
 use std::io::Write;
+use std::path::Path;
 
 use crate::cli::args::{Cli, VaultFromCommand};
 use crate::cli::output::{VaultFromReport, render_success_to};
-use crate::config::local::{LocalConfig, WalkDir, expand_tilde, resolve_repo_path_with_cwd};
+use crate::config::local::{
+    KeyStore, LocalConfig, WalkDir, expand_tilde, resolve_repo_path_with_cwd,
+};
 use crate::config::repo::{
     RepoConfig, VaultConfig, get_repo_config, update_vault_manifest_section,
 };
 use crate::config::state::write_file_safe;
 use crate::core::vault_loader::{
-    PendingRekeyWrite, apply_rekey_writes, read_new_passphrase, unlock_vault_if_needed_with_prompt,
+    PendingRekeyWrite, apply_rekey_writes, read_new_passphrase, unlock_vault_with_options,
 };
-use crate::crypto::keyring::{OsKeyring, PASSPHRASE_ENV_VAR};
+use crate::crypto::keyfile::{ActiveKeyStore, PASSPHRASE_FILE_ENV_VAR, read_password_file};
+use crate::crypto::keyring::PASSPHRASE_ENV_VAR;
 use crate::crypto::vault::{
     EncryptedFile, FullEncryptedFile, VaultKey, VaultSlot, is_content_enc_name, is_full_enc_name,
 };
@@ -20,6 +24,7 @@ use crate::crypto::{ExposeSecret, SecretString};
 use crate::engine::EngineError;
 use crate::engine::remote::{GitRunner, REMOTE_TOML_FETCH_MAX_BYTES, fetch_http_text, parse_url};
 
+#[allow(dead_code)]
 pub(crate) fn unlock_imported_vault_slot(
     pw_slot: &VaultSlot,
     expected_vid: Option<&str>,
@@ -28,28 +33,83 @@ pub(crate) fn unlock_imported_vault_slot(
     password_stdin: bool,
     is_interactive: bool,
 ) -> Result<(VaultKey, SecretString, bool), EngineError> {
-    unlock_imported_vault_slot_with_label(
+    let local_cfg = LocalConfig {
+        key_store: if use_keyring {
+            KeyStore::Keyring
+        } else {
+            KeyStore::None
+        },
+        use_keyring,
+        ..Default::default()
+    };
+    unlock_imported_vault_slot_with_config(
         pw_slot,
         expected_vid,
         vault_hint,
         "Enter vault passphrase",
-        use_keyring,
+        &local_cfg,
         password_stdin,
+        None,
         is_interactive,
     )
 }
 
-fn unlock_imported_vault_slot_with_label(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn unlock_imported_vault_slot_with_config(
     pw_slot: &VaultSlot,
     expected_vid: Option<&str>,
     vault_hint: Option<&str>,
     prompt_prefix: &str,
-    use_keyring: bool,
+    local_cfg: &LocalConfig,
     password_stdin: bool,
+    cli_password_file: Option<&Path>,
     is_interactive: bool,
 ) -> Result<(VaultKey, SecretString, bool), EngineError> {
+    let repo_roots = local_cfg.repo_roots();
+    if let Some(pw_file) = cli_password_file {
+        let pass = read_password_file(pw_file, &repo_roots)
+            .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
+        let key = pw_slot.unwrap(&pass, expected_vid)?;
+        return Ok((key, pass, true));
+    }
+
     if password_stdin {
         let pass = read_new_passphrase(true, false, is_interactive, "Enter vault passphrase: ")?;
+        let key = pw_slot.unwrap(&pass, expected_vid)?;
+        return Ok((key, pass, true));
+    }
+
+    let store = ActiveKeyStore::from_local_config(local_cfg);
+    if store.is_enabled()
+        && let Some(vid) = expected_vid.map(str::trim).filter(|s| !s.is_empty())
+    {
+        match store.get_for_vault(vid) {
+            Ok(Some(sec)) => {
+                if let Ok(key) = pw_slot.unwrap(&sec, expected_vid) {
+                    return Ok((key, sec, false));
+                }
+            }
+            Ok(None) => {}
+            Err(e) if matches!(store, ActiveKeyStore::File(_)) => {
+                return Err(EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)));
+            }
+            Err(_) => {}
+        }
+    }
+
+    if let Ok(env_file) = std::env::var(PASSPHRASE_FILE_ENV_VAR) {
+        let trimmed = env_file.trim();
+        if !trimmed.is_empty() {
+            let pass = read_password_file(Path::new(trimmed), &repo_roots)
+                .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
+            let key = pw_slot.unwrap(&pass, expected_vid)?;
+            return Ok((key, pass, true));
+        }
+    }
+
+    if let Some(ref cfg_pw) = local_cfg.password_file {
+        let pass = read_password_file(Path::new(cfg_pw), &repo_roots)
+            .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
         let key = pw_slot.unwrap(&pass, expected_vid)?;
         return Ok((key, pass, true));
     }
@@ -63,19 +123,11 @@ fn unlock_imported_vault_slot_with_label(
         }
     }
 
-    if use_keyring
-        && let Some(vid) = expected_vid.map(str::trim).filter(|s| !s.is_empty())
-        && let Ok(Some(sec)) = OsKeyring::get_for_vault(vid)
-        && let Ok(key) = pw_slot.unwrap(&sec, expected_vid)
-    {
-        return Ok((key, sec, false));
-    }
-
     if !is_interactive {
-        let reason = if use_keyring {
-            "Passphrase required in non-interactive mode. Pass '--password-stdin', export DOTLER_PASSPHRASE, or register the vault in OS keyring.".to_string()
+        let reason = if store.is_enabled() {
+            "Passphrase required in non-interactive mode. Pass '--password-file', '--password-stdin', export DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE, or register the vault in your key_store.".to_string()
         } else {
-            "Passphrase required in non-interactive mode (OS keyring is disabled via use_keyring = false). Pass '--password-stdin' or export DOTLER_PASSPHRASE.".to_string()
+            "Passphrase required in non-interactive mode (key storage is disabled via key_store = \"none\" / use_keyring = false). Pass '--password-file', '--password-stdin', or export DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE.".to_string()
         };
         return Err(EngineError::VaultLocked { reason });
     }
@@ -156,13 +208,14 @@ pub(crate) fn handle_vault_from<W: Write>(
         .map(str::to_string);
 
     let expected_vid = (!ext_vault.vault_id.is_empty()).then_some(ext_vault.vault_id.as_str());
-    let (new_vault_key, pass, should_update_keyring) = unlock_imported_vault_slot_with_label(
+    let (new_vault_key, pass, should_update_store) = unlock_imported_vault_slot_with_config(
         &pw_slot,
         expected_vid,
         ext_vault.vault_hint.as_deref(),
         "Enter imported vault passphrase",
-        local_cfg.use_keyring,
+        local_cfg,
         args.password_stdin,
+        cli.password_file.as_deref(),
         is_interactive,
     )?;
     let new_vid_bytes = new_vault_key.vault_id_bytes();
@@ -235,9 +288,11 @@ pub(crate) fn handle_vault_from<W: Write>(
         let old_vault_key = if let Ok(key) = old_slot.unwrap(&pass, Some(&old_vcfg.vault_id)) {
             key
         } else {
-            unlock_vault_if_needed_with_prompt(
+            unlock_vault_with_options(
                 &repo_cfg,
-                local_cfg.use_keyring,
+                local_cfg,
+                None,
+                std::slice::from_ref(&repo_path),
                 is_interactive,
                 true,
                 Some("Enter current vault passphrase to re-key existing files"),
@@ -289,10 +344,17 @@ pub(crate) fn handle_vault_from<W: Write>(
         repo_cfg_res.set(repo_cfg)?;
     }
 
-    if local_cfg.use_keyring
-        && (should_update_keyring || OsKeyring::get_for_vault(&vault_id).ok().flatten().is_none())
+    let store = ActiveKeyStore::from_local_config(local_cfg);
+    if store.is_enabled()
+        && (should_update_store || store.get_for_vault(&vault_id).ok().flatten().is_none())
     {
-        let _ = OsKeyring::set_with_fallback(Some(&vault_id), &pass);
+        if matches!(store, ActiveKeyStore::File(_)) {
+            store
+                .set_with_fallback(Some(&vault_id), &pass)
+                .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
+        } else {
+            let _ = store.set_with_fallback(Some(&vault_id), &pass);
+        }
     }
 
     let data = VaultFromReport {
@@ -308,7 +370,7 @@ mod tests {
     use super::*;
     use crate::cli::args::{Command, VaultCommand, VaultFromSourceArgs};
     use crate::cli::vault::handle_vault;
-    use crate::crypto::keyring::MockKeyringGuard;
+    use crate::crypto::keyring::{MockKeyringGuard, OsKeyring};
     use crate::crypto::vault::init_vault;
     use std::fs;
 
@@ -399,6 +461,7 @@ mod tests {
             device: None,
             repo: Some("dst".to_string()),
             dry_run: false,
+            password_file: None,
             verbose: false,
             command: Command::Vault {
                 command: VaultCommand::From {
@@ -502,6 +565,7 @@ mod tests {
             device: None,
             repo: Some("dst".to_string()),
             dry_run: false,
+            password_file: None,
             verbose: false,
             command: Command::Vault {
                 command: VaultCommand::From {
@@ -661,6 +725,7 @@ mod tests {
             device: None,
             repo: Some("dst".to_string()),
             dry_run: false,
+            password_file: None,
             verbose: false,
             command: Command::Vault {
                 command: VaultCommand::From {

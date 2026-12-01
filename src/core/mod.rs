@@ -16,6 +16,9 @@ pub use resource::{
 pub use vault_loader::{
     PendingRekeyWrite, VaultRotateKeyReport, VaultRotateRecoveryReport, VaultRotateReport,
     VaultUnlockPolicy, apply_rekey_writes, has_encrypted_repo_files, has_encrypted_rules,
-    plan_repo_rekey_writes, read_new_passphrase, resolve_old_passphrase_for_vaults,
-    rotate_vault_key, rotate_vault_passphrases, rotate_vault_recovery, unlock_vault_if_needed,
+    plan_repo_rekey_writes, read_new_passphrase, read_new_passphrase_with_file,
+    resolve_old_passphrase_for_vaults, resolve_old_passphrase_for_vaults_with_config,
+    rotate_vault_key, rotate_vault_key_with_password_file, rotate_vault_passphrases,
+    rotate_vault_passphrases_with_password_file, rotate_vault_recovery,
+    rotate_vault_recovery_with_password_file, unlock_vault_if_needed, unlock_vault_with_options,
 };

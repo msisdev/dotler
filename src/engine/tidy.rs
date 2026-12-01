@@ -16,7 +16,7 @@ use crate::config::repo::{
 use crate::config::state::{DotlerLockGuard, TMP_FILE_PREFIX, write_file_safe};
 use crate::core::context::CoreContext;
 use crate::core::vault_loader::{
-    has_encrypted_repo_files, has_encrypted_rules, unlock_vault_if_needed,
+    has_encrypted_repo_files, has_encrypted_rules, unlock_vault_with_options,
 };
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
@@ -114,11 +114,14 @@ pub fn run_tidy(
 
     let needs_vault = has_encrypted_rules(&resolved.repo_config)
         || has_encrypted_repo_files(&resolved.repo_path, &resolved.repo_config);
-    let vault_key = unlock_vault_if_needed(
+    let vault_key = unlock_vault_with_options(
         &resolved.repo_config,
-        local_cfg.use_keyring,
+        local_cfg,
+        ctx.password_file_override.as_deref(),
+        std::slice::from_ref(&resolved.repo_path),
         ctx.is_interactive,
         needs_vault,
+        None,
     )?;
 
     let mut sync_engine = SyncEngine::new(

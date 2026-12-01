@@ -13,7 +13,7 @@ use crate::config::local::{
 use crate::config::repo::{OsInfo, RepoConfig};
 use crate::config::state::{DOTLER_LOCK_PATH, DotlerLockGuard, get_lock};
 use crate::core::context::CoreContext;
-use crate::crypto::keyring::OsKeyring;
+use crate::crypto::keyfile::{ActiveKeyStore, PASSPHRASE_FILE_ENV_VAR, read_password_file};
 use crate::engine::EngineError;
 use crate::engine::check::{CheckReport, run_check, run_init, run_status};
 use crate::engine::sync::{run_export, run_import};
@@ -79,16 +79,14 @@ fn handle_init<W: Write>(
     if manifest_path.is_file() {
         let existing_cfg = RepoConfig::load_without_vault_check(&manifest_path)?;
         if let Some(ref vault_cfg) = existing_cfg.vault {
-            let use_keyring = ctx
-                .local_config
-                .get()
-                .map(|c| c.use_keyring)
-                .unwrap_or(true);
-            if use_keyring {
+            let default_cfg = LocalConfig::default();
+            let local_cfg = ctx.local_config.get().unwrap_or(&default_cfg);
+            if local_cfg.effective_key_store().is_enabled() {
                 ensure_repo_vault_in_keyring(
                     vault_cfg,
-                    use_keyring,
+                    local_cfg,
                     args.password_stdin,
+                    cli.password_file.as_deref(),
                     is_interactive,
                 )?;
             }
@@ -150,7 +148,8 @@ fn handle_status<W: Write>(
     stdout: &mut W,
     lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
-    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
+    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive)
+        .with_password_file(cli.password_file.clone());
     let plans = if args.groups.is_empty() {
         run_status(&ctx, None, lock)?
     } else {
@@ -176,7 +175,8 @@ fn handle_import<W: Write>(
     stdout: &mut W,
     lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
-    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
+    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive)
+        .with_password_file(cli.password_file.clone());
     let groups = args.resolved_groups();
     let dry_run = cli.dry_run;
     execute_with_observer(
@@ -198,7 +198,8 @@ fn handle_export<W: Write>(
     stdout: &mut W,
     lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
-    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
+    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive)
+        .with_password_file(cli.password_file.clone());
     let groups = args.resolved_groups();
     let dry_run = cli.dry_run;
     execute_with_observer(
@@ -220,7 +221,8 @@ fn handle_tidy<W: Write>(
     stdout: &mut W,
     lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
-    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
+    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive)
+        .with_password_file(cli.password_file.clone());
     let groups = args.resolved_groups();
     let policy = if args.purge {
         TidyOrphanPolicy::PurgeFromOs
@@ -253,8 +255,17 @@ fn handle_ai<W: Write>(
         .resolve_repo()
         .ok()
         .and_then(|ctx| ctx.repo_config.vault.map(|v| v.vault_id));
-    let keyring_ready =
-        local_cfg.use_keyring && OsKeyring::is_ready_for_vault(active_vault_id.as_deref());
+    let store = ActiveKeyStore::from_local_config(local_cfg);
+    let repo_roots = local_cfg.repo_roots();
+    let pw_file_ready = std::env::var(PASSPHRASE_FILE_ENV_VAR)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .is_some_and(|p| read_password_file(std::path::Path::new(p.trim()), &repo_roots).is_ok())
+        || local_cfg
+            .password_file
+            .as_deref()
+            .is_some_and(|p| read_password_file(std::path::Path::new(p), &repo_roots).is_ok());
+    let keyring_ready = store.is_ready_for_vault(active_vault_id.as_deref()) || pw_file_ready;
 
     let briefing_markdown = render_briefing(local_cfg, &os_info, keyring_ready);
     Ok(render_success_to(

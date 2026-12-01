@@ -41,7 +41,7 @@ fn test_e2e_non_json_inline_formats_emoji_rules_and_colored_labels() {
     assert_eq!(out_vault_ls.status.code(), Some(0));
     let vault_ls_stdout = String::from_utf8_lossy(&out_vault_ls.stdout);
     assert!(
-        vault_ls_stdout.starts_with("Default keyring slot: "),
+        vault_ls_stdout.starts_with("Default key slot: "),
         "unexpected vault ls stdout: {vault_ls_stdout}"
     );
     assert!(!vault_ls_stdout.contains("☀️"));

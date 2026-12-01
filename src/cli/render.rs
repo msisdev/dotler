@@ -75,6 +75,10 @@ pub struct VaultRepoStatusEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultLsReport {
     pub use_keyring: bool,
+    #[serde(default)]
+    pub key_store: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_file: Option<String>,
     pub default_slot_set: bool,
     pub repos: Vec<VaultRepoStatusEntry>,
 }
@@ -347,10 +351,15 @@ impl InlineRender for VaultLsReport {
         } else {
             "empty"
         };
-        let mut out = format!(
-            "Default keyring slot: {default_state} (use_keyring: {})",
-            self.use_keyring
-        );
+        let store_label = if self.key_store.is_empty() {
+            if self.use_keyring { "keyring" } else { "none" }
+        } else {
+            self.key_store.as_str()
+        };
+        let mut out = format!("Default key slot: {default_state} (key_store: {store_label})");
+        if let Some(ref pw_file) = self.password_file {
+            out.push_str(&format!("\nPassword file: {pw_file}"));
+        }
         if self.repos.is_empty() {
             out.push_str("\n  (no repositories registered)");
             return out;
@@ -358,7 +367,7 @@ impl InlineRender for VaultLsReport {
         for repo in &self.repos {
             let vid = repo.vault_id.as_deref().unwrap_or("none");
             out.push_str(&format!(
-                "\n  {}  vault_id: {}  keyring: {}",
+                "\n  {}  vault_id: {}  key_status: {}",
                 repo.label, vid, repo.keyring_status
             ));
         }

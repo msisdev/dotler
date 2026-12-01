@@ -195,6 +195,16 @@ impl CliError {
             CliError::Keyring(crate::crypto::keyring::KeyringError::PromptCancelled) => {
                 "PROMPT_CANCELLED".to_string()
             }
+            CliError::Keyring(
+                crate::crypto::keyring::KeyringError::InsecurePasswordFilePermissions { .. }
+                | crate::crypto::keyring::KeyringError::PasswordFileInsideRepo { .. },
+            ) => "SECURITY_BLOCKED".to_string(),
+            CliError::Keyring(crate::crypto::keyring::KeyringError::PasswordFileNotFound(_)) => {
+                "PASSWORD_FILE_NOT_FOUND".to_string()
+            }
+            CliError::Keyring(
+                crate::crypto::keyring::KeyringError::InvalidPasswordFileFormat { .. },
+            ) => "INVALID_PASSWORD_FILE".to_string(),
             CliError::Keyring(_) => "KEYRING_ERROR".to_string(),
             CliError::Crypto(_) => "CRYPTO_ERROR".to_string(),
             CliError::Args(_) => "CLI_ARGS_ERROR".to_string(),

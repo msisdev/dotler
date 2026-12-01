@@ -44,6 +44,14 @@ pub struct Cli {
     pub dry_run: bool,
 
     #[arg(
+        long = "password-file",
+        global = true,
+        value_name = "PATH",
+        help = "Read vault passphrase from an external read-only file (0600/0400, outside dotfile repos)"
+    )]
+    pub password_file: Option<PathBuf>,
+
+    #[arg(
         short = 'v',
         long = "verbose",
         global = true,
@@ -113,6 +121,7 @@ pub struct InitArgs {
 
     #[arg(
         long = "password-stdin",
+        conflicts_with = "password_file",
         help = "Read passphrase from standard input when registering an existing vault"
     )]
     pub password_stdin: bool,
@@ -307,7 +316,11 @@ pub struct VaultLsArgs {}
 
 #[derive(Args, Debug, Clone, PartialEq, Eq, Default)]
 pub struct VaultInitArgs {
-    #[arg(long = "password-stdin", help = "Read passphrase from standard input")]
+    #[arg(
+        long = "password-stdin",
+        conflicts_with = "password_file",
+        help = "Read passphrase from standard input"
+    )]
     pub password_stdin: bool,
 
     #[arg(long, help = "Optional plaintext password hint stored in dotler.toml")]
@@ -341,6 +354,7 @@ pub struct VaultFromSourceArgs {
 
     #[arg(
         long = "password-stdin",
+        conflicts_with = "password_file",
         help = "Read imported vault passphrase from stdin (export DOTLER_PASSPHRASE for existing vault when re-keying)"
     )]
     pub password_stdin: bool,
@@ -365,6 +379,7 @@ pub enum VaultRotateCommand {
 pub struct VaultRotatePasswordArgs {
     #[arg(
         long = "password-stdin",
+        conflicts_with = "password_file",
         help = "Read new passphrase from standard input"
     )]
     pub password_stdin: bool,
@@ -377,6 +392,7 @@ pub struct VaultRotatePasswordArgs {
 pub struct VaultRotateRecoveryArgs {
     #[arg(
         long = "password-stdin",
+        conflicts_with = "password_file",
         help = "Read current passphrase from standard input"
     )]
     pub password_stdin: bool,
@@ -386,6 +402,7 @@ pub struct VaultRotateRecoveryArgs {
 pub struct VaultRotateKeyArgs {
     #[arg(
         long = "password-stdin",
+        conflicts_with = "password_file",
         help = "Read new passphrase from standard input"
     )]
     pub password_stdin: bool,
@@ -401,6 +418,7 @@ pub struct VaultRecoverArgs {
 
     #[arg(
         long = "password-stdin",
+        conflicts_with = "password_file",
         help = "Read new passphrase from standard input"
     )]
     pub password_stdin: bool,
@@ -679,6 +697,48 @@ mod tests {
 
         assert!(
             Cli::try_parse_from(["dotler", "vault", "rotate", "recovery", "--hint", "x"]).is_err()
+        );
+    }
+
+    #[test]
+    fn test_parse_global_password_file_and_stdin_conflict() {
+        let parsed = Cli::try_parse_from([
+            "dotler",
+            "--password-file",
+            "/run/secrets/dotler",
+            "export",
+            "-y",
+        ])
+        .expect("global --password-file must parse before subcommand");
+        assert_eq!(
+            parsed.password_file.as_deref(),
+            Some(std::path::Path::new("/run/secrets/dotler"))
+        );
+
+        let after_sub = Cli::try_parse_from([
+            "dotler",
+            "vault",
+            "init",
+            "--password-file",
+            "~/.secrets/dotler.pass",
+        ])
+        .expect("global --password-file must parse after subcommand");
+        assert_eq!(
+            after_sub.password_file.as_deref(),
+            Some(std::path::Path::new("~/.secrets/dotler.pass"))
+        );
+
+        assert!(
+            Cli::try_parse_from([
+                "dotler",
+                "vault",
+                "init",
+                "--password-file",
+                "~/.secrets/dotler.pass",
+                "--password-stdin",
+            ])
+            .is_err(),
+            "--password-file and --password-stdin must conflict"
         );
     }
 }

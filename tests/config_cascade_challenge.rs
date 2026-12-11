@@ -246,9 +246,24 @@ os-nux = "~/.config/app"
 "#;
     let repo = RepoConfig::parse(manifest).expect("valid configuration syntax");
     let os_info = OsInfo::new("arch", "linux");
-    let err = repo
+    assert!(
+        repo.detect_cross_group_collisions(&[], &os_info).is_ok(),
+        "empty files claims no files under allowlist-by-default semantics and must not collide"
+    );
+
+    let wildcard_manifest = r#"
+[group_wildcard_owner]
+files = "*"
+os-nux = "~/.config/app"
+
+[group_file_owner]
+files = "config.toml"
+os-nux = "~/.config/app"
+"#;
+    let wildcard_repo = RepoConfig::parse(wildcard_manifest).expect("valid configuration syntax");
+    let err = wildcard_repo
         .detect_cross_group_collisions(&[], &os_info)
-        .expect_err("empty files claiming directory must collide with file owner");
+        .expect_err("explicit wildcard '*' must collide with file owner on the same directory");
     assert!(matches!(err, ConfigError::CrossGroupFileCollision { .. }));
 }
 

@@ -28,7 +28,7 @@ pub(super) fn execute_install_wal(
     let mut backed_up_files = Vec::new();
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_secs() as i64;
     let total = planned.len();
 
@@ -191,6 +191,9 @@ pub fn uninstall_remote_with_observer(
                     let _ = fs::remove_file(&target);
                 }
                 prune_empty_parent_dirs(&target, &group_base);
+                if let Some(ref backup_path) = bp {
+                    prune_empty_parent_dirs(backup_path, &backups_root);
+                }
                 state.remove_installed_file(&record.target_path)?;
             }
             removed_files.push(target);

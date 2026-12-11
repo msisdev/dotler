@@ -1,5 +1,6 @@
 //! 3-way synchronization status reconciliation across OS files, repository files, and `state.db`.
 
+mod candidates;
 mod reconcile;
 #[cfg(test)]
 mod tests;
@@ -28,10 +29,11 @@ use crate::crypto::vault::{
 use crate::engine::EngineError;
 use crate::engine::sync::SyncEngine;
 
-use reconcile::{
-    GroupPlanContext, build_file_plan, collect_os_candidates, collect_repo_and_db_candidates,
-    collect_single_file_rule_candidates, is_reserved_dotler_or_git,
+use candidates::{
+    collect_os_candidates, collect_repo_and_db_candidates, collect_single_file_rule_candidates,
+    is_reserved_dotler_or_git,
 };
+use reconcile::{GroupPlanContext, build_file_plan};
 
 /// 3-way synchronization status classification for an individual file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

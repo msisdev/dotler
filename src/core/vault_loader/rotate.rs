@@ -26,9 +26,19 @@ struct PassphraseRotationTargets {
 
 struct PassphraseRotationPlan {
     pending_writes: Vec<(String, PathBuf, String, String)>,
+    synced_hint_writes: Vec<(PathBuf, String)>,
     already_synced_repos: Vec<String>,
     synced_vault_ids: Vec<String>,
     skipped_repos: Vec<String>,
+}
+
+fn normalize_hint(hint: &str) -> Option<String> {
+    let trimmed = hint.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 fn collect_passphrase_rotation_targets(
@@ -107,6 +117,7 @@ fn plan_passphrase_manifest_updates(
     explicit_repo: bool,
 ) -> Result<PassphraseRotationPlan, EngineError> {
     let mut pending_writes = Vec::new();
+    let mut synced_hint_writes = Vec::new();
     let mut already_synced_repos = Vec::new();
     let mut synced_vault_ids = Vec::new();
 
@@ -114,12 +125,7 @@ fn plan_passphrase_manifest_updates(
         match change_password(&vault_cfg, old_pass, new_pass) {
             Ok(mut new_cfg) => {
                 if let Some(h) = new_hint {
-                    let trimmed = h.trim();
-                    new_cfg.vault_hint = if trimmed.is_empty() {
-                        None
-                    } else {
-                        Some(trimmed.to_string())
-                    };
+                    new_cfg.vault_hint = normalize_hint(h);
                 }
                 let manifest_str = fs::read_to_string(&manifest_path)?;
                 let updated_manifest =
@@ -139,6 +145,20 @@ fn plan_passphrase_manifest_updates(
                         && !synced_vault_ids.contains(&vault_cfg.vault_id)
                     {
                         synced_vault_ids.push(vault_cfg.vault_id.clone());
+                    }
+                    if let Some(h) = new_hint {
+                        let desired_hint = normalize_hint(h);
+                        if vault_cfg.vault_hint != desired_hint {
+                            let mut updated_cfg = vault_cfg.clone();
+                            updated_cfg.vault_hint = desired_hint;
+                            let manifest_str = fs::read_to_string(&manifest_path)?;
+                            let updated_manifest = update_vault_manifest_section(
+                                &manifest_str,
+                                &vault_cfg,
+                                &updated_cfg,
+                            );
+                            synced_hint_writes.push((manifest_path, updated_manifest));
+                        }
                     }
                     already_synced_repos.push(label);
                     continue;
@@ -167,6 +187,7 @@ fn plan_passphrase_manifest_updates(
 
     Ok(PassphraseRotationPlan {
         pending_writes,
+        synced_hint_writes,
         already_synced_repos,
         synced_vault_ids,
         skipped_repos,
@@ -234,6 +255,9 @@ pub fn rotate_vault_passphrases(
             target_vault_ids.push(vault_id);
         }
         rotated_repos.push(label);
+    }
+    for (manifest_path, updated_manifest) in plan.synced_hint_writes {
+        write_file_safe(&manifest_path, updated_manifest.as_bytes())?;
     }
     if primary_vault_id.is_none() {
         primary_vault_id = target_vault_ids.first().cloned();

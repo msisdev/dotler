@@ -463,3 +463,78 @@ fn test_rotate_vault_key_fail_fast_on_tampered_file_leaves_disk_untouched() {
         "old-pass-tamper-test"
     );
 }
+
+#[test]
+fn test_rotate_vault_passphrases_updates_hint_on_already_synced_repos() {
+    let _guard = crate::crypto::keyring::MockKeyringGuard::new();
+    unsafe {
+        std::env::remove_var(PASSPHRASE_ENV_VAR);
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_old = tmp.path().join("repo_old");
+    let repo_synced = tmp.path().join("repo_synced");
+    fs::create_dir_all(&repo_old).unwrap();
+    fs::create_dir_all(&repo_synced).unwrap();
+
+    let old_pass = SecretString::new("old-pass-hint-111".to_string());
+    let new_pass = SecretString::new("new-pass-hint-222".to_string());
+    let (vcfg_old, _, _) = init_vault(&old_pass).unwrap();
+    let (vcfg_synced, _, _) = init_vault(&new_pass).unwrap();
+
+    write_vault_manifest(&repo_old, &vcfg_old, None);
+    write_vault_manifest(&repo_synced, &vcfg_synced, None);
+
+    let mut local_cfg = LocalConfig::default();
+    local_cfg
+        .repos
+        .insert("old".to_string(), repo_old.to_string_lossy().to_string());
+    local_cfg.repos.insert(
+        "synced".to_string(),
+        repo_synced.to_string_lossy().to_string(),
+    );
+
+    OsKeyring::set(&old_pass).unwrap();
+    OsKeyring::push_mock_prompt_reply("new-pass-hint-222");
+    let report =
+        rotate_vault_passphrases(&local_cfg, None, false, Some("shared-new-hint"), true).unwrap();
+    assert_eq!(report.rotated_repos, vec!["old".to_string()]);
+    assert_eq!(report.already_synced_repos, vec!["synced".to_string()]);
+
+    let synced_loaded = RepoConfig::load(&repo_synced.join("dotler.toml"))
+        .unwrap()
+        .vault
+        .unwrap();
+    assert_eq!(synced_loaded.vault_hint.as_deref(), Some("shared-new-hint"));
+}
+
+#[test]
+fn test_rotate_reports_redact_new_mnemonic_in_debug_output() {
+    use super::{VaultRotateKeyReport, VaultRotateRecoveryReport};
+
+    let secret_phrase = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
+    let rec_report = VaultRotateRecoveryReport {
+        status: "recovery_rotated".to_string(),
+        vault_id: "0123456789abcdef".to_string(),
+        rotated_repos: vec!["primary".to_string()],
+        skipped_repos: vec![],
+        new_mnemonic: secret_phrase.to_string(),
+    };
+    let rec_debug = format!("{rec_report:?}");
+    assert!(rec_debug.contains("[REDACTED]"));
+    assert!(!rec_debug.contains("alpha beta"));
+
+    let key_report = VaultRotateKeyReport {
+        status: "key_rotated".to_string(),
+        old_vault_id: "0123456789abcdef".to_string(),
+        vault_id: "fedcba9876543210".to_string(),
+        rotated_repos: vec!["primary".to_string()],
+        skipped_repos: vec![],
+        rekeyed_files: 1,
+        keyring_updated: true,
+        new_mnemonic: secret_phrase.to_string(),
+        hint: Some("my-hint".to_string()),
+    };
+    let key_debug = format!("{key_report:?}");
+    assert!(key_debug.contains("[REDACTED]"));
+    assert!(!key_debug.contains("alpha beta"));
+}

@@ -4,6 +4,7 @@
 mod tests;
 
 use std::io::Write;
+use std::path::Path;
 
 use crate::cli::args::{Cli, VaultFromCommand};
 use crate::cli::output::{VaultFromReport, render_success_to};
@@ -13,13 +14,16 @@ use crate::config::repo::{
 };
 use crate::config::state::write_file_safe;
 use crate::core::vault_loader::{
-    PendingRekeyWrite, apply_rekey_writes, read_new_passphrase, unlock_vault_if_needed_with_prompt,
+    apply_rekey_writes, plan_repo_rekey_writes, read_new_passphrase,
+    unlock_vault_if_needed_with_prompt,
 };
+use crate::crypto::SecretString;
 use crate::crypto::keyring::{OsKeyring, PASSPHRASE_ENV_VAR};
 use crate::crypto::vault::{
-    EncryptedFile, FullEncryptedFile, VaultKey, VaultSlot, is_content_enc_name, is_full_enc_name,
+    EncryptedFile, FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIX, VaultKey, VaultSlot,
+    is_content_enc_name, is_full_enc_name, is_legacy_dotler_archive_bytes,
+    parse_legacy_fenc_filename_stem,
 };
-use crate::crypto::{ExposeSecret, SecretString};
 use crate::engine::EngineError;
 use crate::engine::remote::{GitRunner, REMOTE_TOML_FETCH_MAX_BYTES, fetch_http_text, parse_url};
 
@@ -134,17 +138,12 @@ fn fetch_external_vault_payload(
     }
 }
 
-enum MismatchedArtifact {
-    Content(std::path::PathBuf, EncryptedFile),
-    Full(std::path::PathBuf, String, FullEncryptedFile),
-}
-
-fn scan_mismatched_encrypted_artifacts(
-    repo_path: &std::path::Path,
+fn repo_has_rekey_candidates(
+    repo_path: &Path,
     repo_cfg: &RepoConfig,
     new_vid_bytes: [u8; 8],
-) -> Result<Vec<MismatchedArtifact>, EngineError> {
-    let mut mismatched_files: Vec<MismatchedArtifact> = Vec::new();
+    old_vid_hex: Option<&str>,
+) -> Result<bool, EngineError> {
     for g_name in repo_cfg.groups.keys() {
         let group_dir = crate::config::repo::group_repo_dir(repo_path, g_name);
         let delegated = repo_cfg.descendant_subpaths(g_name);
@@ -168,95 +167,59 @@ fn scan_mismatched_encrypted_artifacts(
             if !entry.file_type().is_file() {
                 continue;
             }
-            let fname = entry.file_name().to_string_lossy().to_string();
+            let fname = entry.file_name().to_string_lossy();
             if is_content_enc_name(&fname) {
                 let bytes = std::fs::read(entry.path())?;
                 let enc_file = EncryptedFile::from_bytes(&bytes)?;
                 if enc_file.vault_id != new_vid_bytes {
-                    mismatched_files.push(MismatchedArtifact::Content(
-                        entry.path().to_path_buf(),
-                        enc_file,
-                    ));
+                    return Ok(true);
                 }
             } else if is_full_enc_name(&fname) {
                 let bytes = std::fs::read(entry.path())?;
                 let fenc_file = FullEncryptedFile::from_bytes(&bytes)?;
                 if fenc_file.vault_id != new_vid_bytes {
-                    mismatched_files.push(MismatchedArtifact::Full(
-                        entry.path().to_path_buf(),
-                        fname,
-                        fenc_file,
-                    ));
+                    return Ok(true);
+                }
+            } else if fname.ends_with(LEGACY_CONTENT_ENC_SUFFIX)
+                || parse_legacy_fenc_filename_stem(&fname).is_some()
+            {
+                let bytes = std::fs::read(entry.path())?;
+                if is_legacy_dotler_archive_bytes(&bytes, old_vid_hex) {
+                    return Ok(true);
                 }
             }
         }
     }
-    Ok(mismatched_files)
+    Ok(false)
 }
 
-fn plan_mismatched_rekey_writes(
-    repo_path: &std::path::Path,
+fn unlock_old_vault_for_rekey(
     repo_cfg: &RepoConfig,
     local_cfg: &LocalConfig,
-    pass: &SecretString,
-    new_vault_key: &VaultKey,
-    mismatched_files: Vec<MismatchedArtifact>,
+    imported_pass: &SecretString,
     is_interactive: bool,
-) -> Result<Vec<PendingRekeyWrite>, EngineError> {
-    if mismatched_files.is_empty() {
-        return Ok(Vec::new());
-    }
+) -> Result<VaultKey, EngineError> {
     let old_vcfg = repo_cfg.vault.as_ref().ok_or(EngineError::Config(
         crate::config::ConfigError::MissingVaultConfig,
     ))?;
     let old_slot = VaultSlot::from_base64(&old_vcfg.password_slot)?;
-    let old_vault_key = if let Ok(key) = old_slot.unwrap(pass, Some(&old_vcfg.vault_id)) {
-        key
-    } else {
-        unlock_vault_if_needed_with_prompt(
-            repo_cfg,
-            local_cfg.use_keyring,
-            is_interactive,
-            true,
-            Some("Enter current vault passphrase to re-key existing files"),
-        )?
-        .ok_or(EngineError::Config(
-            crate::config::ConfigError::MissingVaultConfig,
-        ))?
-    };
-
-    let mut rekeyed_writes = Vec::with_capacity(mismatched_files.len());
-    for item in mismatched_files {
-        match item {
-            MismatchedArtifact::Content(enc_path, enc_file) => {
-                let plain = old_vault_key.decrypt_file(&enc_file)?;
-                let rekeyed = new_vault_key.encrypt_file(plain.expose_secret())?;
-                rekeyed_writes.push(PendingRekeyWrite {
-                    dest_path: enc_path,
-                    bytes: rekeyed.to_bytes(),
-                    stale_path: None,
-                });
-            }
-            MismatchedArtifact::Full(old_path, fname, fenc_file) => {
-                let (rel_path, plain) = old_vault_key.decrypt_full_file(&fname, &fenc_file)?;
-                let (new_fname, rekeyed) =
-                    new_vault_key.encrypt_full_file(&rel_path, plain.expose_secret())?;
-                let parent = old_path.parent().unwrap_or(repo_path);
-                let new_path = parent.join(new_fname);
-                let stale_path = (new_path != old_path).then_some(old_path);
-                rekeyed_writes.push(PendingRekeyWrite {
-                    dest_path: new_path,
-                    bytes: rekeyed.to_bytes(),
-                    stale_path,
-                });
-            }
-        }
+    if let Ok(key) = old_slot.unwrap(imported_pass, Some(&old_vcfg.vault_id)) {
+        return Ok(key);
     }
-    Ok(rekeyed_writes)
+    unlock_vault_if_needed_with_prompt(
+        repo_cfg,
+        local_cfg.use_keyring,
+        is_interactive,
+        true,
+        Some("Enter current vault passphrase to re-key existing files"),
+    )?
+    .ok_or(EngineError::Config(
+        crate::config::ConfigError::MissingVaultConfig,
+    ))
 }
 
 fn persist_imported_vault_manifest(
-    manifest_path: &std::path::Path,
+    manifest_path: &Path,
     mut repo_cfg: RepoConfig,
     imported_cfg: VaultConfig,
 ) -> Result<(), EngineError> {
@@ -313,27 +276,37 @@ pub(crate) fn handle_vault_from<W: Write>(
         vault_hint: explicit_hint.or(ext_vault.vault_hint),
     };
 
-    let mismatched_files =
-        scan_mismatched_encrypted_artifacts(&repo_path, &repo_cfg, new_vault_key.vault_id_bytes())?;
-    let rekeyed_writes = plan_mismatched_rekey_writes(
+    let old_vid_hex = repo_cfg
+        .vault
+        .as_ref()
+        .map(|v| v.vault_id.as_str())
+        .filter(|s| !s.is_empty());
+    let rekeyed_writes = if repo_has_rekey_candidates(
         &repo_path,
         &repo_cfg,
-        local_cfg,
-        &pass,
-        &new_vault_key,
-        mismatched_files,
-        is_interactive,
-    )?;
+        new_vault_key.vault_id_bytes(),
+        old_vid_hex,
+    )? {
+        let old_vault_key =
+            unlock_old_vault_for_rekey(&repo_cfg, local_cfg, &pass, is_interactive)?;
+        plan_repo_rekey_writes(&repo_path, &repo_cfg, &old_vault_key, &new_vault_key)?
+    } else {
+        Vec::new()
+    };
     let rekeyed_files = apply_rekey_writes(rekeyed_writes)?;
 
     let vault_id = imported_cfg.vault_id.clone();
     let vault_hint = imported_cfg.vault_hint.clone();
     persist_imported_vault_manifest(&manifest_path, repo_cfg, imported_cfg)?;
 
-    if local_cfg.use_keyring
-        && (should_update_keyring || OsKeyring::get_for_vault(&vault_id).ok().flatten().is_none())
-    {
-        let _ = OsKeyring::set_with_fallback(Some(&vault_id), &pass);
+    if local_cfg.use_keyring {
+        let existing_valid = OsKeyring::get_for_vault(&vault_id)
+            .ok()
+            .flatten()
+            .is_some_and(|sec| pw_slot.unwrap(&sec, Some(&vault_id)).is_ok());
+        if should_update_keyring || !existing_valid {
+            let _ = OsKeyring::set_with_fallback(Some(&vault_id), &pass);
+        }
     }
 
     let data = VaultFromReport {

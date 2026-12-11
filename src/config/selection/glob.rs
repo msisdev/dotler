@@ -19,6 +19,10 @@ pub(super) struct GlobPattern {
     tokens: Vec<GlobToken>,
 }
 
+fn is_path_sep(c: char) -> bool {
+    c == '/' || c == '\\'
+}
+
 impl GlobPattern {
     pub(super) fn new(pattern: &str) -> Result<Self, ()> {
         let chars: Vec<char> = pattern.chars().collect();
@@ -40,8 +44,8 @@ impl GlobPattern {
                     if count > 2 {
                         return Err(());
                     } else if count == 2 {
-                        if start == 0 || std::path::is_separator(chars[start - 1]) {
-                            if i < chars.len() && std::path::is_separator(chars[i]) {
+                        if start == 0 || is_path_sep(chars[start - 1]) {
+                            if i < chars.len() && is_path_sep(chars[i]) {
                                 i += 1;
                             } else if i != chars.len() {
                                 return Err(());
@@ -107,54 +111,67 @@ impl GlobPattern {
     }
 
     pub(super) fn matches(&self, text: &str) -> bool {
-        self.matches_from(true, text.chars(), 0) == 0
-    }
+        let chars: Vec<char> = text.chars().collect();
+        let n = chars.len();
+        let mut dp = vec![false; n + 1];
+        let mut next = vec![false; n + 1];
+        dp[0] = true;
 
-    // Returns: 0 = Match, 1 = SubPatternDoesntMatch, 2 = EntirePatternDoesntMatch
-    fn matches_from(
-        &self,
-        mut follows_separator: bool,
-        mut file: std::str::Chars<'_>,
-        token_idx: usize,
-    ) -> u8 {
-        for (ti, token) in self.tokens[token_idx..].iter().enumerate() {
+        for token in &self.tokens {
+            next.fill(false);
             match token {
-                GlobToken::AnySequence | GlobToken::AnyRecursiveSequence => {
-                    let res =
-                        self.matches_from(follows_separator, file.clone(), token_idx + ti + 1);
-                    if res != 1 {
-                        return res;
-                    }
-                    while let Some(c) = file.next() {
-                        follows_separator = std::path::is_separator(c);
-                        if matches!(token, GlobToken::AnyRecursiveSequence) && !follows_separator {
-                            continue;
+                GlobToken::AnySequence => {
+                    let mut matched = false;
+                    for ci in 0..=n {
+                        if dp[ci] {
+                            matched = true;
                         }
-                        let sub =
-                            self.matches_from(follows_separator, file.clone(), token_idx + ti + 1);
-                        if sub != 1 {
-                            return sub;
+                        next[ci] = matched;
+                    }
+                }
+                GlobToken::AnyRecursiveSequence => {
+                    let mut seen_start = false;
+                    for ci in 0..=n {
+                        if dp[ci] {
+                            next[ci] = true;
+                            seen_start = true;
+                        } else if seen_start && ci > 0 && is_path_sep(chars[ci - 1]) {
+                            next[ci] = true;
                         }
                     }
                 }
-                _ => {
-                    let Some(c) = file.next() else {
-                        return 2;
-                    };
-                    let matched = match token {
-                        GlobToken::AnyChar => true,
-                        GlobToken::AnyWithin(specs) => Self::in_specs(specs, c),
-                        GlobToken::AnyExcept(specs) => !Self::in_specs(specs, c),
-                        GlobToken::Char(c2) => c == *c2,
-                        GlobToken::AnySequence | GlobToken::AnyRecursiveSequence => unreachable!(),
-                    };
-                    if !matched {
-                        return 1;
+                GlobToken::AnyChar => {
+                    for ci in 0..n {
+                        if dp[ci] {
+                            next[ci + 1] = true;
+                        }
                     }
-                    follows_separator = std::path::is_separator(c);
+                }
+                GlobToken::AnyWithin(specs) => {
+                    for ci in 0..n {
+                        if dp[ci] && Self::in_specs(specs, chars[ci]) {
+                            next[ci + 1] = true;
+                        }
+                    }
+                }
+                GlobToken::AnyExcept(specs) => {
+                    for ci in 0..n {
+                        if dp[ci] && !Self::in_specs(specs, chars[ci]) {
+                            next[ci + 1] = true;
+                        }
+                    }
+                }
+                GlobToken::Char(expected) => {
+                    for ci in 0..n {
+                        if dp[ci] && chars[ci] == *expected {
+                            next[ci + 1] = true;
+                        }
+                    }
                 }
             }
+            std::mem::swap(&mut dp, &mut next);
         }
-        if file.next().is_none() { 0 } else { 1 }
+
+        dp[n]
     }
 }

@@ -63,9 +63,18 @@ fn create_private_dir(path: &Path) -> Result<(), std::io::Error> {
     }
 }
 
-#[derive(Default)]
 struct UreqGitHttp {
+    agent: ureq::Agent,
     redirected_base: Option<String>,
+}
+
+impl Default for UreqGitHttp {
+    fn default() -> Self {
+        Self {
+            agent: build_http_agent(30, false),
+            redirected_base: None,
+        }
+    }
 }
 
 impl UreqGitHttp {
@@ -74,6 +83,16 @@ impl UreqGitHttp {
             url.replace_range(..base_url.len(), effective_base);
         }
         url
+    }
+
+    fn record_redirect(&mut self, base_url: &str, request_url: &str, final_uri: &str) {
+        let suffix = request_url.strip_prefix(base_url).unwrap_or("");
+        if let Some(new_base) = final_uri.strip_suffix(suffix) {
+            let current_base = self.redirected_base.as_deref().unwrap_or(base_url);
+            if !new_base.is_empty() && new_base != current_base {
+                self.redirected_base = Some(new_base.to_string());
+            }
+        }
     }
 }
 
@@ -122,9 +141,10 @@ impl gix_transport::client::blocking_io::http::Http for UreqGitHttp {
     > {
         use gix::features::io::pipe;
         use gix_transport::client::blocking_io::http::{Error as HttpError, GetResponse};
+        use ureq::ResponseExt;
 
         let effective_url = self.effective_url(base_url, url.to_owned());
-        let mut req = build_http_agent(30, false).get(&effective_url);
+        let mut req = self.agent.get(&effective_url);
         for h in headers {
             if let Some((k, v)) = h.as_ref().split_once(':') {
                 req = req.header(k.trim(), v.trim());
@@ -133,6 +153,8 @@ impl gix_transport::client::blocking_io::http::Http for UreqGitHttp {
         let res = req.call().map_err(|e| HttpError::InitHttpClient {
             source: Box::new(e),
         })?;
+        let final_uri = res.get_uri().to_string();
+        self.record_redirect(base_url, url, &final_uri);
         let status = res.status().as_u16();
         if !(200..300).contains(&status) {
             return Err(HttpError::PostBody(http_status_io_error(status)));
@@ -185,6 +207,7 @@ impl gix_transport::client::blocking_io::http::Http for UreqGitHttp {
         let (post_body_tx, mut post_body_rx) = pipe::unidirectional(0);
         let (mut headers_tx, headers_rx) = pipe::unidirectional(1);
         let (mut body_tx, body_rx) = pipe::unidirectional(0);
+        let agent = self.agent.clone();
 
         std::thread::spawn(move || {
             let mut upload_buf = Vec::new();
@@ -192,7 +215,6 @@ impl gix_transport::client::blocking_io::http::Http for UreqGitHttp {
                 let _ = headers_tx.channel.send(Err(e));
                 return;
             }
-            let agent = build_http_agent(30, false);
             let mut req = agent.post(&effective_url);
             for (k, v) in &header_list {
                 req = req.header(k, v);
@@ -299,19 +321,10 @@ fn materialize_tree_to_dir(
                 }
             }
             gix::objs::tree::EntryKind::Link => {
-                let obj = repo.find_object(entry.oid()).map_err(|e| {
-                    git_err("checkout", format!("Failed to read symlink object: {e}"))
-                })?;
-                let link_target = std::str::from_utf8(&obj.data)
-                    .map_err(|_| git_err("checkout", "Symlink target is not valid UTF-8"))?;
-                #[cfg(unix)]
-                {
-                    std::os::unix::fs::symlink(link_target, &target_path)?;
-                }
-                #[cfg(windows)]
-                {
-                    let _ = std::os::windows::fs::symlink_file(link_target, &target_path);
-                }
+                return Err(EngineError::HardBlockedPath {
+                    path: target_path,
+                    reason: "symbolic links are prohibited inside a dotler repository".to_string(),
+                });
             }
             gix::objs::tree::EntryKind::Commit => {}
         }
@@ -432,7 +445,7 @@ impl GitRunner {
         max_bytes: usize,
     ) -> Result<Vec<u8>, EngineError> {
         let local_path = Path::new(url.strip_prefix("file://").unwrap_or(url));
-        if local_path.is_dir() {
+        if branch.is_none() && local_path.is_dir() {
             let direct_file = local_path.join(file_path);
             if is_symlink(&direct_file) || direct_file.is_file() {
                 return read_checked_local_file(&direct_file, max_bytes);

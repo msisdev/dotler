@@ -209,13 +209,18 @@ impl EngineError {
     /// Machine-readable error code for structured JSON payloads and AI agents.
     pub fn error_code(&self) -> &'static str {
         match self {
-            EngineError::LockTimeout { .. } => "LOCK_TIMEOUT",
+            EngineError::LockTimeout { .. }
+            | EngineError::Lock(crate::config::LockError::Timeout { .. })
+            | EngineError::State(crate::config::StateError::Lock(
+                crate::config::LockError::Timeout { .. },
+            )) => "LOCK_TIMEOUT",
             EngineError::VaultLocked { .. } => "VAULT_LOCKED",
             EngineError::SyncConflict { .. } => "LOCAL_EDIT_CONFLICT",
             EngineError::EncryptionMismatch { .. } => "ENCRYPTION_MISMATCH",
             EngineError::HardBlockedPath { .. } => "SECURITY_BLOCKED",
             EngineError::PayloadExceeded { .. } => "PAYLOAD_EXCEEDED",
             EngineError::InvalidUrlFormat { .. } => "INVALID_URL",
+            EngineError::GitError { operation, .. } if operation == "update" => "UPDATE_ERROR",
             EngineError::GitError { .. } => "GIT_ERROR",
             EngineError::GroupNotFound { .. } => "GROUP_NOT_FOUND",
             EngineError::MissingRemoteToml { .. } => "MISSING_MANIFEST",
@@ -227,16 +232,64 @@ impl EngineError {
             }
             EngineError::Config(_) => "CONFIG_ERROR",
             EngineError::State(_) => "STATE_ERROR",
+            EngineError::Vault(crate::crypto::vault::VaultError::VaultIdMismatch { .. }) => {
+                "VAULT_ID_MISMATCH"
+            }
+            EngineError::Vault(crate::crypto::vault::VaultError::InvalidSecret) => "INVALID_SECRET",
+            EngineError::Vault(crate::crypto::vault::VaultError::WeakPassphrase(_)) => {
+                "WEAK_PASSPHRASE"
+            }
+            EngineError::Vault(crate::crypto::vault::VaultError::InvalidMnemonic(_)) => {
+                "INVALID_MNEMONIC"
+            }
             EngineError::Crypto(_) | EngineError::Vault(_) => "CRYPTO_ERROR",
             EngineError::Lock(_) => "LOCK_ERROR",
             EngineError::Io(_) => "IO_ERROR",
         }
     }
 
+    /// Structured location string (file path, manifest line, URL, or lock path) for error payloads.
+    pub fn location(&self) -> Option<String> {
+        use crate::config::{ConfigError, LockError, StateError};
+        match self {
+            EngineError::SyncConflict { path, .. }
+            | EngineError::EncryptionMismatch { path, .. }
+            | EngineError::HardBlockedPath { path, .. }
+            | EngineError::FileNotFound { path } => Some(path.display().to_string()),
+            EngineError::LockTimeout { .. }
+            | EngineError::Lock(LockError::Timeout { .. })
+            | EngineError::State(StateError::Lock(LockError::Timeout { .. })) => {
+                Some(crate::config::DOTLER_LOCK_PATH.to_string())
+            }
+            EngineError::InvalidUrlFormat { url, .. } | EngineError::MissingRemoteToml { url } => {
+                Some(url.clone())
+            }
+            EngineError::Config(cfg) => match cfg {
+                ConfigError::HardBlockedPath { path, .. }
+                | ConfigError::InvalidHomePath { path, .. }
+                | ConfigError::InvalidTemplateContent { path, .. }
+                | ConfigError::CrossGroupFileCollision { path, .. }
+                | ConfigError::RepoPathNotFound(path) => Some(path.clone()),
+                ConfigError::InvalidSelectionAttribute { line_no, .. } => {
+                    Some(format!("dotler.toml:{line_no}"))
+                }
+                ConfigError::InvalidGroupHierarchy { group, .. } => Some(format!("[{group}]")),
+                ConfigError::UnknownField { field, .. } => Some(field.clone()),
+                ConfigError::UnknownOsKey { key, .. } => Some(key.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Actionable remediation hint for users and automated agents.
     pub fn hint(&self) -> String {
         match self {
-            EngineError::LockTimeout { .. } => {
+            EngineError::LockTimeout { .. }
+            | EngineError::Lock(crate::config::LockError::Timeout { .. })
+            | EngineError::State(crate::config::StateError::Lock(
+                crate::config::LockError::Timeout { .. },
+            )) => {
                 "Another dotler process holds ~/.config/dotler/dotler.lock. Wait for it to complete or terminate stale processes.".to_string()
             }
             EngineError::VaultLocked { reason } => {
@@ -284,6 +337,9 @@ impl EngineError {
             EngineError::InvalidUrlFormat { .. } => {
                 "Specify a valid Git URL or supported provider prefix (gh:/github:, gl:/gitlab:, cb:/codeberg:, srht:/sourcehut:, bb:/bitbucket:).".to_string()
             }
+            EngineError::GitError { operation, .. } if operation == "update" => {
+                "Verify network connectivity and GitHub Releases access, or install/upgrade dotler via Homebrew or cargo.".to_string()
+            }
             EngineError::GitError { .. } => {
                 "Verify the remote Git URL, network connectivity, and repository access permissions.".to_string()
             }
@@ -310,6 +366,22 @@ impl EngineError {
             EngineError::Config(crate::config::ConfigError::InvalidTemplateContent { .. }) => {
                 "Remove the 'tpl' attribute from binary or non-UTF-8 files in dotler.toml.".to_string()
             }
+            EngineError::Config(
+                crate::config::ConfigError::UnknownField { hint, .. }
+                | crate::config::ConfigError::UnknownOsKey { hint, .. }
+                | crate::config::ConfigError::InvalidSelectionAttribute { hint, .. },
+            ) => hint.clone(),
+            EngineError::Config(crate::config::ConfigError::NoReposConfigured) => {
+                "Run 'dotler init' inside a dotfile repository or configure [repos] in ~/.config/dotler/config.toml.".to_string()
+            }
+            EngineError::Config(crate::config::ConfigError::AmbiguousDefaultRepo) => {
+                "Specify '-r <label>' or set 'default_repo' in ~/.config/dotler/config.toml.".to_string()
+            }
+            EngineError::Config(crate::config::ConfigError::HardBlockedPath { path, .. }) => {
+                format!(
+                    "Path '{path}' violates path security rules. Ensure targets remain within the group boundary ('~' or '.') and contain no '..' traversal components."
+                )
+            }
             EngineError::Config(e) => format!("Fix configuration error: {e}"),
             EngineError::State(crate::config::StateError::UnsupportedSchemaVersion { .. }) => {
                 "Run 'dotler update' to upgrade dotler to a version that supports this state.db schema.".to_string()
@@ -324,9 +396,77 @@ impl EngineError {
                     "Encrypted file vault_id ('{actual}') does not match dotler.toml ('{expected}'). Run 'dotler vault ls' to inspect repository vaults or 'dotler vault from file <repo>' to unify vault keys."
                 )
             }
+            EngineError::Vault(crate::crypto::vault::VaultError::InvalidSecret) => {
+                "Verify your vault passphrase (or DOTLER_PASSPHRASE) or recover access with 'dotler vault recover'.".to_string()
+            }
+            EngineError::Vault(crate::crypto::vault::VaultError::WeakPassphrase(_)) => {
+                "Choose a stronger passphrase (at least 8 characters).".to_string()
+            }
+            EngineError::Vault(crate::crypto::vault::VaultError::InvalidMnemonic(_)) => {
+                "Verify all 12 BIP-39 recovery words and their exact order.".to_string()
+            }
+            EngineError::Vault(
+                crate::crypto::vault::VaultError::DecryptionFailed(_)
+                | crate::crypto::vault::VaultError::InvalidEncFormat(_),
+            ) => {
+                "Encrypted file may be corrupted or encrypted with another vault key. Run 'dotler import --force' to re-encrypt from local files.".to_string()
+            }
             EngineError::Vault(e) => format!("Vault operation failed: {e}"),
             EngineError::Lock(e) => format!("Lock operation failed: {e}"),
             EngineError::Io(e) => format!("I/O operation failed: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{ConfigError, DOTLER_LOCK_PATH, LockError, StateError};
+    use crate::crypto::vault::VaultError;
+
+    #[test]
+    fn engine_error_taxonomy_maps_lock_config_vault_and_update_errors() {
+        let lock_err = EngineError::Lock(LockError::Timeout { timeout_ms: 5000 });
+        assert_eq!(lock_err.error_code(), "LOCK_TIMEOUT");
+        assert_eq!(lock_err.location().as_deref(), Some(DOTLER_LOCK_PATH));
+        assert!(lock_err.hint().contains("dotler.lock"));
+
+        let state_lock_err =
+            EngineError::State(StateError::Lock(LockError::Timeout { timeout_ms: 5000 }));
+        assert_eq!(state_lock_err.error_code(), "LOCK_TIMEOUT");
+        assert_eq!(state_lock_err.location().as_deref(), Some(DOTLER_LOCK_PATH));
+
+        let update_err = EngineError::GitError {
+            operation: "update".to_string(),
+            message: "release fetch failed".to_string(),
+        };
+        assert_eq!(update_err.error_code(), "UPDATE_ERROR");
+        assert!(update_err.hint().contains("GitHub Releases"));
+
+        let cfg_field = EngineError::Config(ConfigError::UnknownField {
+            field: "bogus".to_string(),
+            hint: "Use one of the supported fields.".to_string(),
+        });
+        assert_eq!(cfg_field.error_code(), "CONFIG_ERROR");
+        assert_eq!(cfg_field.location().as_deref(), Some("bogus"));
+        assert_eq!(cfg_field.hint(), "Use one of the supported fields.");
+
+        let cfg_attr = EngineError::Config(ConfigError::InvalidSelectionAttribute {
+            attribute: "bad".to_string(),
+            line_no: 12,
+            hint: "Use enc or tpl.".to_string(),
+        });
+        assert_eq!(cfg_attr.location().as_deref(), Some("dotler.toml:12"));
+        assert_eq!(cfg_attr.hint(), "Use enc or tpl.");
+
+        let vault_secret = EngineError::Vault(VaultError::InvalidSecret);
+        assert_eq!(vault_secret.error_code(), "INVALID_SECRET");
+        assert!(vault_secret.hint().contains("vault recover"));
+
+        let vault_mismatch = EngineError::Vault(VaultError::VaultIdMismatch {
+            expected: "aaaa1111".to_string(),
+            actual: "bbbb2222".to_string(),
+        });
+        assert_eq!(vault_mismatch.error_code(), "VAULT_ID_MISMATCH");
     }
 }

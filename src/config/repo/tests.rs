@@ -244,3 +244,56 @@ files = "init.lua"
         Err(ConfigError::InvalidGroupHierarchy { .. })
     ));
 }
+
+#[test]
+fn test_update_vault_manifest_handles_single_quotes_whitespace_crlf_and_comments() {
+    let old_cfg = VaultConfig {
+        vault_id: "0123456789abcdef".to_string(),
+        password_slot: "old_pw_slot".to_string(),
+        recovery_slot: "old_rec_slot".to_string(),
+        vault_hint: Some("old hint".to_string()),
+    };
+    let new_cfg = VaultConfig {
+        vault_id: "fedcba9876543210".to_string(),
+        password_slot: "new_pw_slot".to_string(),
+        recovery_slot: "new_rec_slot".to_string(),
+        vault_hint: None,
+    };
+
+    let manifest = concat!(
+        "# Example: vault_id = \"0123456789abcdef\"\r\n",
+        "# vault_hint = \"old hint\"\r\n",
+        "vault_id   =   '0123456789abcdef' # inline note\r\n",
+        "password_slot='old_pw_slot'\r\n",
+        "recovery_slot  =  'old_rec_slot'\r\n",
+        "vault_hint = 'old hint'\r\n",
+        "\r\n",
+        "[shell]\r\n",
+        "os-nux = \"~\"\r\n",
+        "files = \".bashrc\"\r\n"
+    );
+
+    let updated = update_vault_manifest_section(manifest, &old_cfg, &new_cfg);
+    assert!(updated.contains("# Example: vault_id = \"0123456789abcdef\"\r\n"));
+    assert!(updated.contains("# vault_hint = \"old hint\"\r\n"));
+    assert!(updated.contains("vault_id = \"fedcba9876543210\" # inline note\r\n"));
+    assert!(updated.contains("password_slot = \"new_pw_slot\"\r\n"));
+    assert!(updated.contains("recovery_slot = \"new_rec_slot\"\r\n"));
+    assert!(!updated.contains("vault_hint = 'old hint'"));
+
+    let parsed = RepoConfig::parse(&updated).expect("updated CRLF manifest must parse");
+    assert_eq!(parsed.vault, Some(new_cfg.clone()));
+
+    let with_added_hint = VaultConfig {
+        vault_hint: Some("brand new hint".to_string()),
+        ..new_cfg.clone()
+    };
+    let updated_with_hint = update_vault_manifest_section(&updated, &new_cfg, &with_added_hint);
+    assert!(
+        updated_with_hint
+            .contains("recovery_slot = \"new_rec_slot\"\r\nvault_hint = \"brand new hint\"\r\n")
+    );
+    let parsed2 =
+        RepoConfig::parse(&updated_with_hint).expect("manifest with inserted hint must parse");
+    assert_eq!(parsed2.vault, Some(with_added_hint));
+}

@@ -182,3 +182,42 @@ fn test_enc_cont_and_enc_full_combinations_and_literal_detection() {
         );
     }
 }
+
+#[test]
+fn test_windows_backslash_paths_match_selection_rules() {
+    let content =
+        "\n*\n!cache\nsecrets enc\nplugins/ enc=full\n!plugins/disabled\n**/init.lua tpl\n";
+    let rules = parse_selection_rules(content).expect("rules should parse");
+    for (path, expected) in [
+        (r"cache\state.json", Some(SelectionMode::Exclude)),
+        (r".\cache\sub\deep.bin", Some(SelectionMode::Exclude)),
+        (
+            r"secrets\api_key.txt",
+            Some(SelectionMode::EncryptedInclude),
+        ),
+        (
+            r"plugins\telescope\config.lua",
+            Some(SelectionMode::FullEncryptedInclude),
+        ),
+        (r"plugins\disabled\config.lua", Some(SelectionMode::Exclude)),
+        (r"lua\nested\init.lua", Some(SelectionMode::TemplateInclude)),
+    ] {
+        assert_eq!(evaluate_selection(&rules, path), expected, "path: {path}");
+    }
+}
+
+#[test]
+fn test_glob_pattern_linear_time_on_adversarial_repeated_wildcards() {
+    let pattern = format!("{}*b", "*a".repeat(25));
+    let non_matching = "a".repeat(80);
+    let matching = format!("{}b", "a".repeat(80));
+
+    let glob = GlobPattern::new(&pattern).expect("valid glob pattern");
+    assert!(!glob.matches(&non_matching));
+    assert!(glob.matches(&matching));
+    assert!(
+        GlobPattern::new("**/init.lua")
+            .unwrap()
+            .matches(r"a\b\init.lua")
+    );
+}

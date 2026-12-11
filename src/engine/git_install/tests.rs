@@ -303,4 +303,16 @@ fresh/nested/new.env
         fs::read(project_dir.join("override_sub/sub/existing.env")).unwrap(),
         b"NEW_VAL=2\n"
     );
+
+    // Verify uninstall prunes nested backup directories up to `backups/` root.
+    let uninst2 = uninstall_remote(&["proj".to_string()], &state, &lock, false).unwrap();
+    assert_eq!(uninst2.removed_files.len(), 2);
+    let backups_root = dotler_dir.join(BACKUPS_DIR_NAME);
+    if backups_root.exists() {
+        assert_eq!(
+            fs::read_dir(&backups_root).unwrap().count(),
+            0,
+            "backups/ must contain no leftover empty timestamp/group directories after uninstall"
+        );
+    }
 }

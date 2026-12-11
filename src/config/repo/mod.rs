@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::ConfigError;
 
 mod hierarchy;
+mod vault_section;
 
 pub use crate::config::cascade::{OsInfo, RECOGNIZED_OS_KEYS, resolve_group_target_path};
 pub use crate::config::path_security::{
@@ -24,6 +25,9 @@ use hierarchy::validate_group_segment;
 pub use hierarchy::{
     group_matches_filter, group_repo_dir, group_repo_rel_path, is_delegated_to_subgroup,
     is_sub_group_name, split_group_root_and_subpath,
+};
+pub use vault_section::{
+    format_vault_root_keys, insert_vault_root_keys, update_vault_manifest_section,
 };
 
 pub const ROOT_VAULT_KEYS: &[&str] = &["vault_id", "password_slot", "recovery_slot", "vault_hint"];
@@ -449,91 +453,6 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
         crate::config::StateError::Io(io) => ConfigError::IoError(io),
         other => ConfigError::AtomicRenameFailed(other.to_string()),
     })
-}
-
-pub fn format_vault_root_keys(vault: &VaultConfig) -> String {
-    let mut out = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n",
-        vault.vault_id, vault.password_slot, vault.recovery_slot
-    );
-    if let Some(ref h) = vault.vault_hint {
-        let escaped = toml::Value::String(h.clone()).to_string();
-        out.push_str(&format!("vault_hint = {escaped}\n"));
-    }
-    out
-}
-
-pub fn insert_vault_root_keys(existing_str: &str, new_v: &VaultConfig) -> String {
-    let vault_block = format_vault_root_keys(new_v);
-    let mut header_end_byte = 0;
-    let mut saw_comment = false;
-
-    for line in existing_str.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if !saw_comment && trimmed.is_empty() {
-            header_end_byte += line.len();
-            continue;
-        }
-        if trimmed.starts_with('#') {
-            saw_comment = true;
-            header_end_byte += line.len();
-        } else {
-            break;
-        }
-    }
-
-    let header = existing_str[..header_end_byte].trim_end();
-    let rest = existing_str[header_end_byte..].trim_start_matches(['\r', '\n']);
-
-    match (!header.is_empty(), !rest.is_empty()) {
-        (true, true) => format!("{header}\n\n{vault_block}\n{rest}"),
-        (true, false) => format!("{header}\n\n{vault_block}"),
-        (false, true) => format!("{vault_block}\n{rest}"),
-        (false, false) => vault_block,
-    }
-}
-
-pub fn update_vault_manifest_section(
-    manifest_str: &str,
-    old_cfg: &VaultConfig,
-    new_cfg: &VaultConfig,
-) -> String {
-    let mut updated = manifest_str.replace(
-        &format!("vault_id = \"{}\"", old_cfg.vault_id),
-        &format!("vault_id = \"{}\"", new_cfg.vault_id),
-    );
-    updated = updated.replace(
-        &format!("password_slot = \"{}\"", old_cfg.password_slot),
-        &format!("password_slot = \"{}\"", new_cfg.password_slot),
-    );
-    updated = updated.replace(
-        &format!("recovery_slot = \"{}\"", old_cfg.recovery_slot),
-        &format!("recovery_slot = \"{}\"", new_cfg.recovery_slot),
-    );
-    if new_cfg.vault_hint != old_cfg.vault_hint {
-        match (&old_cfg.vault_hint, &new_cfg.vault_hint) {
-            (Some(old_h), Some(new_h)) => {
-                let old_val = toml::Value::String(old_h.clone()).to_string();
-                let new_val = toml::Value::String(new_h.clone()).to_string();
-                updated = updated.replace(
-                    &format!("vault_hint = {old_val}"),
-                    &format!("vault_hint = {new_val}"),
-                );
-            }
-            (None, Some(new_h)) => {
-                let new_val = toml::Value::String(new_h.clone()).to_string();
-                let target = format!("recovery_slot = \"{}\"", new_cfg.recovery_slot);
-                updated = updated.replace(&target, &format!("{target}\nvault_hint = {new_val}"));
-            }
-            (Some(old_h), None) => {
-                let old_val = toml::Value::String(old_h.clone()).to_string();
-                updated = updated.replace(&format!("vault_hint = {old_val}\n"), "");
-                updated = updated.replace(&format!("vault_hint = {old_val}"), "");
-            }
-            (None, None) => {}
-        }
-    }
-    updated
 }
 
 /// Creates a lazy [`Resource`] for `<repo>/dotler.toml`.

@@ -93,22 +93,34 @@ impl ConfirmPrompt {
 
     /// Enqueues a mock input line for deterministic testing without a physical TTY.
     pub fn push_mock_input(input: impl Into<String>) {
-        MOCK_CONFIRM_QUEUE.lock().unwrap().push_back(input.into());
+        MOCK_CONFIRM_QUEUE
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push_back(input.into());
     }
 
     /// Clears all queued mock confirmation inputs.
     pub fn clear_mock_inputs() {
-        MOCK_CONFIRM_QUEUE.lock().unwrap().clear();
+        MOCK_CONFIRM_QUEUE
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
     }
 
     /// Returns `true` if a mock input or `DOTLER_TEST_CONFIRM_INPUT` environment override is queued.
     pub fn has_mock_or_env_input() -> bool {
-        !MOCK_CONFIRM_QUEUE.lock().unwrap().is_empty()
+        !MOCK_CONFIRM_QUEUE
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty()
             || std::env::var("DOTLER_TEST_CONFIRM_INPUT").is_ok()
     }
 
     fn take_mock_input() -> Option<String> {
-        MOCK_CONFIRM_QUEUE.lock().unwrap().pop_front()
+        MOCK_CONFIRM_QUEUE
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pop_front()
     }
 
     /// Processes a single key event and returns the resulting [`PromptAction`].
@@ -162,7 +174,7 @@ impl ConfirmPrompt {
     /// Feeds a synthetic string of characters followed by Enter through the state machine.
     pub fn evaluate_str(&mut self, raw: &str) -> bool {
         for ch in raw.chars() {
-            if ch == '\x1b' || ch == '\x03' {
+            if ch == '\x1b' || ch == '\x03' || ch == '\x04' {
                 return false;
             }
             if ch == '\r' || ch == '\n' {
@@ -320,5 +332,28 @@ mod tests {
             p_ctrl_c.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
             PromptAction::Cancel
         );
+
+        // Ctrl+D (key event and synthetic \x04) -> Cancel
+        let mut p_ctrl_d = ConfirmPrompt::new(DEFAULT_CONFIRM_TITLE);
+        assert_eq!(
+            p_ctrl_d.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
+            PromptAction::Cancel
+        );
+        let mut p_eval_ctrl_d = ConfirmPrompt::new(DEFAULT_CONFIRM_TITLE);
+        assert!(!p_eval_ctrl_d.evaluate_str("yes\x04"));
+    }
+
+    #[test]
+    fn poisoned_mock_queue_mutex_recovers_gracefully() {
+        let _ = std::thread::spawn(|| {
+            let _guard = MOCK_CONFIRM_QUEUE.lock().unwrap_or_else(|p| p.into_inner());
+            panic!("intentional poison for recovery test");
+        })
+        .join();
+
+        ConfirmPrompt::clear_mock_inputs();
+        ConfirmPrompt::push_mock_input("yes");
+        assert!(ConfirmPrompt::has_mock_or_env_input());
+        assert_eq!(ConfirmPrompt::take_mock_input().as_deref(), Some("yes"));
     }
 }

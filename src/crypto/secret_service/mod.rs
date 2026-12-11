@@ -6,12 +6,15 @@
 
 mod client;
 #[cfg(test)]
+mod security_tests;
+#[cfg(test)]
 mod tests;
 mod wire;
 
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
+use crate::crypto::SecretString;
 use crate::crypto::keyring::{KEYRING_DEFAULT_USER, KEYRING_SERVICE_NAME, KeyringError};
 
 use self::client::{COLLECTION_IFACE, DbusClient};
@@ -21,7 +24,7 @@ pub use self::client::{DBUS_IO_TIMEOUT, SECRET_SERVICE_DEST};
 
 pub const GENERIC_SCHEMA_VALUE: &str = "org.freedesktop.Secret.Generic";
 
-pub fn get_password(account: &str) -> Result<Option<String>, KeyringError> {
+pub fn get_password(account: &str) -> Result<Option<SecretString>, KeyringError> {
     let Ok(mut client) = DbusClient::connect() else {
         return Ok(None);
     };
@@ -32,7 +35,7 @@ fn get_password_on_client(
     client: &mut DbusClient,
     service: &str,
     account: &str,
-) -> Result<Option<String>, KeyringError> {
+) -> Result<Option<SecretString>, KeyringError> {
     let Ok(session) = client.open_plain_session() else {
         return Ok(None);
     };
@@ -186,7 +189,15 @@ fn delete_all_passwords_on_client(
     service: &str,
     vault_ids: &[String],
 ) -> Result<(), KeyringError> {
-    let mut items_to_delete = Vec::new();
+    let mut unlocked_items = Vec::new();
+    let mut locked_items = Vec::new();
+    let push_unique = |dest: &mut Vec<String>, items: Vec<String>| {
+        for p in items {
+            if !dest.contains(&p) {
+                dest.push(p);
+            }
+        }
+    };
 
     for acct in std::iter::once(KEYRING_DEFAULT_USER).chain(
         vault_ids
@@ -196,21 +207,27 @@ fn delete_all_passwords_on_client(
             .filter(|s| !s.is_empty() && *s != KEYRING_DEFAULT_USER),
     ) {
         if let Ok((u, l)) = client.search_items(&[("service", service), ("username", acct)]) {
-            items_to_delete.extend(u);
-            items_to_delete.extend(l);
+            push_unique(&mut unlocked_items, u);
+            push_unique(&mut locked_items, l);
         }
     }
 
     if let Ok((u, l)) = client.search_items(&[("service", service)]) {
-        for p in u.into_iter().chain(l) {
-            if !items_to_delete.contains(&p) {
-                items_to_delete.push(p);
-            }
-        }
+        push_unique(&mut unlocked_items, u);
+        push_unique(&mut locked_items, l);
     }
 
-    for item in &items_to_delete {
-        let _ = client.delete_item(item);
+    if !locked_items.is_empty() {
+        let _ = client.unlock_objects(&locked_items)?;
+    }
+
+    let mut deleted = Vec::new();
+    for item in unlocked_items.iter().chain(locked_items.iter()) {
+        if deleted.contains(item) {
+            continue;
+        }
+        client.delete_item(item)?;
+        deleted.push(item.clone());
     }
     Ok(())
 }

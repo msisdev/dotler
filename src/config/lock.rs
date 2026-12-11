@@ -99,10 +99,14 @@ pub fn write_file_safe(dest: &Path, content: &[u8]) -> Result<(), StateError> {
     let tmp_path = parent.join(format!("{TMP_FILE_PREFIX}{rand_id:016x}"));
 
     {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&tmp_path)?;
+        let mut opts = OpenOptions::new();
+        opts.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp_path)?;
         if let Err(e) = file.write_all(content).and_then(|()| file.sync_all()) {
             drop(file);
             let _ = fs::remove_file(&tmp_path);
@@ -205,7 +209,12 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+            let initial_mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                initial_mode, 0o600,
+                "newly created files must be created with 0o600 permissions to prevent secret leakage"
+            );
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
         }
 
         write_file_safe(&target, b"second = 2\n").expect("overwrite atomic write");
@@ -215,7 +224,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600, "existing file permissions must be preserved");
+            assert_eq!(mode, 0o640, "existing file permissions must be preserved");
         }
 
         let parent = target.parent().unwrap();

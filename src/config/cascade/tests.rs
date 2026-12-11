@@ -228,3 +228,16 @@ files = "* enc=full"
         Err(ConfigError::CrossGroupFileCollision { .. })
     ));
 }
+
+#[test]
+fn test_detect_cross_group_empty_files_claims_no_files() {
+    let os_info = OsInfo::new("arch", "nux");
+    let repo = RepoConfig::parse(
+        "[empty_group]\nfiles = \"\"\nos-nux = \"~\"\n[shell]\nfiles = \".bashrc\"\nos-nux = \"~\"\n[comment_only]\nfiles = \"# nothing enabled yet\\n\"\nos-nux = \"~\"\n",
+    )
+    .expect("valid syntax");
+    assert!(
+        repo.detect_cross_group_collisions(&[], &os_info).is_ok(),
+        "groups with empty files (allowlist-by-default) must not claim base dir or collide"
+    );
+}

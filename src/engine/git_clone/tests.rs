@@ -179,3 +179,81 @@ fn clone_repo_inner_with_local_vault_target_rekeys_enc_and_updates_manifest() {
         Some("~/cloned-dots")
     );
 }
+
+#[test]
+fn resolve_selected_pairs_rejects_traversal_dotgit_empty_and_duplicate_aliases() {
+    let repo_cfg = RepoConfig::parse(
+        "[a]\nos-nux = \"~/.a\"\nfiles = \"a.conf\"\n\n[b]\nos-nux = \"~/.b\"\nfiles = \"b.conf\"\n",
+    )
+    .unwrap();
+
+    for bad in [
+        "a:../escape",
+        "a:sub/dir",
+        "a:sub\\dir",
+        "a:/abs",
+        "a:",
+        "a:.git",
+        "a:.hidden",
+    ] {
+        let sel = [GroupSelector::parse(bad)];
+        let err = resolve_selected_pairs(&repo_cfg, &sel).unwrap_err();
+        assert_eq!(
+            err.error_code(),
+            "SECURITY_BLOCKED",
+            "expected SECURITY_BLOCKED for selector '{bad}', got {err}"
+        );
+    }
+
+    let dup = [
+        GroupSelector::parse("a:shared"),
+        GroupSelector::parse("b:shared"),
+    ];
+    let err = resolve_selected_pairs(&repo_cfg, &dup).unwrap_err();
+    assert_eq!(err.error_code(), "CONFIG_ERROR");
+}
+
+#[test]
+fn clone_supports_chained_and_cyclic_group_renames() {
+    let remote_toml = "\
+[a]
+os-nux = \"~/.a\"
+os-mac = \"~/.a\"
+os-win = \"~/.a\"
+os-bsd = \"~/.a\"
+files = \"a.conf\"
+
+[b]
+os-nux = \"~/.b\"
+os-mac = \"~/.b\"
+os-win = \"~/.b\"
+os-bsd = \"~/.b\"
+files = \"b.conf\"
+";
+    let (_git_tmp, bare_url) = create_test_bare_repo(
+        remote_toml,
+        &[("a/a.conf", b"from-a\n"), ("b/b.conf", b"from-b\n")],
+    );
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("swapped");
+    let lock = DotlerLock::new(tmp.path().join("dotler.lock"))
+        .acquire(Duration::from_millis(500), Duration::from_millis(10))
+        .unwrap();
+    let url = parse_url(&bare_url).unwrap();
+    let selectors = [GroupSelector::parse("a:b"), GroupSelector::parse("b:a")];
+
+    let rep = clone_repo(&url, &selectors, None, &dest, None, None, None, &lock).unwrap();
+    assert_eq!(rep.cloned_groups, vec!["b".to_string(), "a".to_string()]);
+    assert_eq!(
+        fs::read_to_string(dest.join("b/a.conf")).unwrap(),
+        "from-a\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dest.join("a/b.conf")).unwrap(),
+        "from-b\n"
+    );
+    let manifest = RepoConfig::load(&dest.join("dotler.toml")).unwrap();
+    assert!(manifest.groups.contains_key("a"));
+    assert!(manifest.groups.contains_key("b"));
+}

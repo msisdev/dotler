@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::local::WalkDir;
-use crate::config::repo::{RepoConfig, update_vault_manifest_section};
+use crate::config::repo::{RepoConfig, is_symlink, update_vault_manifest_section};
 use crate::config::state::write_file_safe;
 use crate::core::vault_loader::{is_encrypted_repo_extension, unlock_vault_if_needed};
 use crate::crypto::ExposeSecret;
@@ -13,12 +13,44 @@ use crate::crypto::vault::{
     EncryptedFile, FullEncryptedFile, VaultKey, is_content_enc_name, is_full_enc_name,
 };
 use crate::engine::EngineError;
+use crate::engine::git_transport::TempDirGuard;
 use crate::engine::observer::{PlanActionKind, PlanDirection, PlanPreviewEntry};
 use crate::engine::remote::RemoteRepoUrl;
 
 use super::{GroupSelector, LocalVaultRekeyTarget};
 
 pub(super) type CloneFileItem = (String, PathBuf, String, u64);
+
+fn validate_local_alias(alias: &str) -> Result<(), EngineError> {
+    let trimmed = alias.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.eq_ignore_ascii_case(".git")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed.contains('\0')
+        || Path::new(trimmed).is_absolute()
+    {
+        return Err(EngineError::HardBlockedPath {
+            path: PathBuf::from(alias),
+            reason: "invalid local_alias: must be a non-empty relative group name without path separators, '..', or '.git'"
+                .to_string(),
+        });
+    }
+    if trimmed
+        .split('.')
+        .any(|seg| seg.is_empty() || seg.eq_ignore_ascii_case("git") && trimmed.starts_with('.'))
+    {
+        return Err(EngineError::HardBlockedPath {
+            path: PathBuf::from(alias),
+            reason: "invalid local_alias: group segments cannot be empty or start/end with '.'"
+                .to_string(),
+        });
+    }
+    Ok(())
+}
 
 pub(super) fn resolve_selected_pairs(
     repo_config: &RepoConfig,
@@ -33,7 +65,11 @@ pub(super) fn resolve_selected_pairs(
     }
     let mut pairs = Vec::new();
     let mut seen_remote = std::collections::BTreeSet::new();
+    let mut seen_effective = std::collections::BTreeSet::new();
     for sel in selectors {
+        if let Some(ref alias) = sel.local_alias {
+            validate_local_alias(alias)?;
+        }
         let matched: Vec<&String> = repo_config
             .groups
             .keys()
@@ -54,6 +90,15 @@ pub(super) fn resolve_selected_pairs(
                 Some(alias) => format!("{alias}{suffix}"),
                 None => remote_key.clone(),
             };
+            if !seen_effective.insert(effective.clone()) {
+                return Err(EngineError::Config(
+                    crate::config::ConfigError::InvalidGroupHierarchy {
+                        group: effective,
+                        reason: "duplicate effective target group name in git clone selectors"
+                            .to_string(),
+                    },
+                ));
+            }
             pairs.push((remote_key.clone(), effective));
         }
     }
@@ -146,11 +191,8 @@ pub(super) fn apply_group_pruning_and_aliases(
     repo_config: &RepoConfig,
     selected_pairs: &[(String, String)],
 ) -> Result<(), EngineError> {
-    let reorg_dir = manifest_dir.join(".dotler-tmp-reorg");
-    if reorg_dir.exists() {
-        let _ = fs::remove_dir_all(&reorg_dir);
-    }
-    fs::create_dir_all(&reorg_dir)?;
+    let reorg_guard = TempDirGuard::in_parent(manifest_dir, ".dotler-tmp-reorg-")?;
+    let reorg_dir = reorg_guard.path();
 
     for (remote_name, effective_name) in selected_pairs {
         let src_dir = crate::config::repo::group_repo_dir(manifest_dir, remote_name);
@@ -158,7 +200,7 @@ pub(super) fn apply_group_pruning_and_aliases(
             continue;
         }
         let delegated = repo_config.descendant_subpaths(remote_name);
-        let dst_dir = crate::config::repo::group_repo_dir(&reorg_dir, effective_name);
+        let dst_dir = crate::config::repo::group_repo_dir(reorg_dir, effective_name);
         for entry in WalkDir::new(&src_dir).min_depth(1).filter_entry(|e| {
             !e.path().strip_prefix(&src_dir).is_ok_and(|rel| {
                 crate::config::repo::is_delegated_to_subgroup(&rel.to_string_lossy(), &delegated)
@@ -190,16 +232,18 @@ pub(super) fn apply_group_pruning_and_aliases(
         }
     }
 
-    if let Ok(entries) = fs::read_dir(&reorg_dir) {
+    if let Ok(entries) = fs::read_dir(reorg_dir) {
         for entry in entries.flatten() {
             let dst = manifest_dir.join(entry.file_name());
-            if dst.exists() {
+            if dst.is_file() || is_symlink(&dst) {
+                let _ = fs::remove_file(&dst);
+            } else if dst.is_dir() {
                 let _ = fs::remove_dir_all(&dst);
             }
             fs::rename(entry.path(), &dst)?;
         }
     }
-    let _ = fs::remove_dir_all(&reorg_dir);
+    drop(reorg_guard);
 
     let mut new_groups = BTreeMap::new();
     for (remote_name, effective_name) in selected_pairs {
@@ -243,9 +287,11 @@ pub(super) fn apply_group_pruning_and_aliases(
         groups: new_groups,
     };
     updated_cfg.validate_inner_for_clone()?;
-    if let Ok(serialized) = toml::to_string_pretty(&updated_cfg) {
-        write_file_safe(&manifest_dir.join("dotler.toml"), serialized.as_bytes())?;
-    }
+    let serialized = toml::to_string_pretty(&updated_cfg).map_err(|e| EngineError::GitError {
+        operation: "clone".to_string(),
+        message: format!("Failed to serialize pruned dotler.toml: {e}"),
+    })?;
+    write_file_safe(&manifest_dir.join("dotler.toml"), serialized.as_bytes())?;
     Ok(())
 }
 

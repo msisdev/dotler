@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::lock::write_file_safe;
 use crate::config::path_security::{
-    normalize_lexical_path, resolve_with_existing_ancestors, validate_path_security,
+    is_symlink, normalize_lexical_path, resolve_with_existing_ancestors, validate_path_security,
 };
 use crate::config::{ConfigError, StateError};
 
@@ -58,7 +58,20 @@ pub fn format_home_repo_path(repo_dir: &Path, home_dir: &Path) -> Result<String,
     };
     let norm_home = normalize_lexical_path(&abs_home);
 
-    let resolved_repo = resolve_with_existing_ancestors(&norm_repo);
+    let resolved_repo = if is_symlink(&norm_repo) && !norm_repo.exists() {
+        let link_target = fs::read_link(&norm_repo)?;
+        let parent = norm_repo.parent().unwrap_or(&norm_home);
+        let canon_parent =
+            fs::canonicalize(parent).unwrap_or_else(|_| resolve_with_existing_ancestors(parent));
+        let joined = if link_target.is_absolute() {
+            link_target
+        } else {
+            canon_parent.join(link_target)
+        };
+        resolve_with_existing_ancestors(&joined)
+    } else {
+        resolve_with_existing_ancestors(&norm_repo)
+    };
     let canon_home = fs::canonicalize(&norm_home)
         .unwrap_or_else(|_| resolve_with_existing_ancestors(&norm_home));
 

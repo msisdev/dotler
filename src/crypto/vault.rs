@@ -1,6 +1,7 @@
 use argon2::{Algorithm, Argon2, Params, Version};
 use hkdf::Hkdf;
 use sha2::Sha256;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::config::repo::VaultConfig;
 use crate::crypto::{ExposeSecret, Secret, SecretString, fill_random_bytes};
@@ -89,6 +90,26 @@ pub(crate) fn bytes_to_hex(bytes: &[u8]) -> String {
     s
 }
 
+struct ZeroizingArgon2Blocks(Vec<argon2::Block>);
+
+impl ZeroizingArgon2Blocks {
+    fn new(len: usize) -> Self {
+        Self(vec![argon2::Block::default(); len])
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [argon2::Block] {
+        &mut self.0
+    }
+}
+
+impl Drop for ZeroizingArgon2Blocks {
+    fn drop(&mut self) {
+        for block in &mut self.0 {
+            block.as_mut().zeroize();
+        }
+    }
+}
+
 pub fn derive_kek(
     passphrase: &SecretString,
     salt: &[u8; ARGON2_SALT_LEN],
@@ -102,18 +123,18 @@ pub fn derive_kek(
     .map_err(|e| VaultError::EncryptionFailed(format!("Invalid Argon2 parameters: {e}")))?;
 
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut kek = [0u8; VAULT_KEY_LEN];
-    let mut blocks = vec![argon2::Block::default(); ARGON2_M_COST_KIB as usize];
+    let mut kek = Zeroizing::new([0u8; VAULT_KEY_LEN]);
+    let mut blocks = ZeroizingArgon2Blocks::new(ARGON2_M_COST_KIB as usize);
     argon2
         .hash_password_into_with_memory(
             passphrase.expose_secret().as_bytes(),
             salt,
-            &mut kek,
-            &mut blocks,
+            &mut *kek,
+            blocks.as_mut_slice(),
         )
         .map_err(|e| VaultError::EncryptionFailed(format!("Argon2 key derivation failed: {e}")))?;
 
-    Ok(Secret::new(kek))
+    Ok(Secret::new(*kek))
 }
 
 pub struct VaultKey(pub Secret<[u8; VAULT_KEY_LEN]>);
@@ -126,13 +147,15 @@ impl std::fmt::Debug for VaultKey {
 
 impl VaultKey {
     pub fn generate() -> Result<Self, VaultError> {
-        let mut bytes = [0u8; VAULT_KEY_LEN];
-        fill_random_bytes(&mut bytes);
-        Ok(Self::from_bytes(bytes))
+        let mut bytes = Zeroizing::new([0u8; VAULT_KEY_LEN]);
+        fill_random_bytes(&mut *bytes);
+        Ok(Self::from_bytes(*bytes))
     }
 
-    pub fn from_bytes(bytes: [u8; VAULT_KEY_LEN]) -> Self {
-        Self(Secret::new(bytes))
+    pub fn from_bytes(mut bytes: [u8; VAULT_KEY_LEN]) -> Self {
+        let key = Self(Secret::new(bytes));
+        bytes.zeroize();
+        key
     }
 
     pub fn expose(&self) -> &[u8; VAULT_KEY_LEN] {
@@ -153,10 +176,10 @@ impl VaultKey {
 
     pub(crate) fn derive_path_id_key(&self) -> Secret<[u8; 32]> {
         let hk = Hkdf::<Sha256>::new(None, self.0.expose_secret());
-        let mut okm = [0u8; 32];
-        hk.expand(FULL_ENC_PATH_KEY_INFO, &mut okm)
+        let mut okm = Zeroizing::new([0u8; 32]);
+        hk.expand(FULL_ENC_PATH_KEY_INFO, &mut *okm)
             .expect("HKDF expand 32 bytes cannot fail with SHA-256");
-        Secret::new(okm)
+        Secret::new(*okm)
     }
 
     pub fn derive_full_enc_token_bytes(&self, rel_path: &str) -> [u8; 16] {
@@ -326,6 +349,30 @@ mod tests {
         assert_eq!(kek1.expose_secret(), kek2.expose_secret());
         let kek3 = derive_kek(&passphrase, &[0x43u8; ARGON2_SALT_LEN]).unwrap();
         assert_ne!(kek1.expose_secret(), kek3.expose_secret());
+    }
+
+    #[test]
+    fn test_zeroizing_argon2_blocks_scrubs_memory() {
+        let mut blocks = ZeroizingArgon2Blocks::new(2);
+        for block in blocks.as_mut_slice() {
+            block.as_mut().fill(0xA5A5_A5A5_A5A5_A5A5);
+        }
+        assert!(
+            blocks
+                .as_mut_slice()
+                .iter_mut()
+                .all(|b| b.as_mut().iter().all(|&w| w != 0))
+        );
+        // Verify scrubbing helper logic directly and drop cleanly
+        for block in blocks.as_mut_slice() {
+            block.as_mut().zeroize();
+        }
+        assert!(
+            blocks
+                .as_mut_slice()
+                .iter_mut()
+                .all(|b| b.as_mut().iter().all(|&w| w == 0))
+        );
     }
 
     #[test]

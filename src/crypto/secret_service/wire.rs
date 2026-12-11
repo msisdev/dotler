@@ -2,6 +2,8 @@ use zeroize::Zeroize;
 
 use crate::crypto::keyring::KeyringError;
 
+pub(super) const MAX_DBUS_CONTAINER_DEPTH: usize = 64;
+
 pub(super) const MSG_METHOD_CALL: u8 = 1;
 pub(super) const MSG_METHOD_RETURN: u8 = 2;
 pub(super) const MSG_ERROR: u8 = 3;
@@ -263,14 +265,26 @@ impl<'a> DbusReader<'a> {
     }
 
     pub(super) fn skip_signature(&mut self, sig: &str) -> Result<(), KeyringError> {
+        self.skip_signature_depth(sig, 0)
+    }
+
+    fn skip_signature_depth(&mut self, sig: &str, depth: usize) -> Result<(), KeyringError> {
         let mut rest = sig;
         while !rest.is_empty() {
-            rest = self.skip_one_type(rest)?;
+            rest = self.skip_one_type_depth(rest, depth)?;
         }
         Ok(())
     }
 
     pub(super) fn skip_one_type<'s>(&mut self, sig: &'s str) -> Result<&'s str, KeyringError> {
+        self.skip_one_type_depth(sig, 0)
+    }
+
+    fn skip_one_type_depth<'s>(
+        &mut self,
+        sig: &'s str,
+        depth: usize,
+    ) -> Result<&'s str, KeyringError> {
         let first = sig.as_bytes()[0];
         match first {
             b'y' => {
@@ -299,12 +313,22 @@ impl<'a> DbusReader<'a> {
                 Ok(&sig[1..])
             }
             b'v' => {
+                if depth >= MAX_DBUS_CONTAINER_DEPTH {
+                    return Err(KeyringError::BackendError(
+                        "D-Bus container nesting depth exceeded limit".to_string(),
+                    ));
+                }
                 let inner_sig = self.read_sig()?.to_string();
-                self.skip_signature(&inner_sig)?;
+                self.skip_signature_depth(&inner_sig, depth + 1)?;
                 Ok(&sig[1..])
             }
             b'a' => {
-                let after_elem = split_one_complete_type(&sig[1..])?;
+                if depth >= MAX_DBUS_CONTAINER_DEPTH {
+                    return Err(KeyringError::BackendError(
+                        "D-Bus container nesting depth exceeded limit".to_string(),
+                    ));
+                }
+                let after_elem = split_one_complete_type_depth(&sig[1..], depth + 1)?;
                 let elem_sig = &sig[1..sig.len() - after_elem.len()];
                 let elem_align = type_alignment(elem_sig)?;
                 let byte_len = self.read_u32()? as usize;
@@ -313,17 +337,27 @@ impl<'a> DbusReader<'a> {
                 Ok(after_elem)
             }
             b'(' => {
-                let after_struct = split_one_complete_type(sig)?;
+                if depth >= MAX_DBUS_CONTAINER_DEPTH {
+                    return Err(KeyringError::BackendError(
+                        "D-Bus container nesting depth exceeded limit".to_string(),
+                    ));
+                }
+                let after_struct = split_one_complete_type_depth(sig, depth)?;
                 let inner = &sig[1..sig.len() - after_struct.len() - 1];
                 self.align_to(8)?;
-                self.skip_signature(inner)?;
+                self.skip_signature_depth(inner, depth + 1)?;
                 Ok(after_struct)
             }
             b'{' => {
-                let after_entry = split_one_complete_type(sig)?;
+                if depth >= MAX_DBUS_CONTAINER_DEPTH {
+                    return Err(KeyringError::BackendError(
+                        "D-Bus container nesting depth exceeded limit".to_string(),
+                    ));
+                }
+                let after_entry = split_one_complete_type_depth(sig, depth)?;
                 let inner = &sig[1..sig.len() - after_entry.len() - 1];
                 self.align_to(8)?;
-                self.skip_signature(inner)?;
+                self.skip_signature_depth(inner, depth + 1)?;
                 Ok(after_entry)
             }
             other => Err(KeyringError::BackendError(format!(
@@ -350,7 +384,7 @@ fn type_alignment(sig: &str) -> Result<usize, KeyringError> {
     }
 }
 
-fn split_one_complete_type(sig: &str) -> Result<&str, KeyringError> {
+fn split_one_complete_type_depth(sig: &str, depth: usize) -> Result<&str, KeyringError> {
     let bytes = sig.as_bytes();
     let Some(&first) = bytes.first() else {
         return Err(KeyringError::BackendError(
@@ -360,7 +394,14 @@ fn split_one_complete_type(sig: &str) -> Result<&str, KeyringError> {
     match first {
         b'y' | b'b' | b'n' | b'q' | b'i' | b'u' | b'x' | b't' | b'd' | b'h' | b's' | b'o'
         | b'g' | b'v' => Ok(&sig[1..]),
-        b'a' => split_one_complete_type(&sig[1..]),
+        b'a' => {
+            if depth >= MAX_DBUS_CONTAINER_DEPTH {
+                return Err(KeyringError::BackendError(
+                    "D-Bus container nesting depth exceeded limit".to_string(),
+                ));
+            }
+            split_one_complete_type_depth(&sig[1..], depth + 1)
+        }
         b'(' => find_matching_delim(sig, b'(', b')'),
         b'{' => find_matching_delim(sig, b'{', b'}'),
         other => Err(KeyringError::BackendError(format!(

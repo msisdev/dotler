@@ -1,5 +1,8 @@
 //! Remote Git repository URL parsing, manifest discovery, and shallow inspection (`git ls`).
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -150,31 +153,7 @@ impl RemoteRepoUrl {
             .strip_prefix("gl:")
             .or_else(|| trimmed.strip_prefix("gitlab:"))
         {
-            let clean = slug.trim_matches('/');
-            if clean.is_empty() {
-                return Err(EngineError::InvalidUrlFormat {
-                    url: raw.to_string(),
-                    reason: "Repository slug cannot be empty".to_string(),
-                });
-            }
-            if let Some((repo_part, sub_part)) = clean.split_once(".git/") {
-                (
-                    format!("https://gitlab.com/{repo_part}.git"),
-                    Some(normalize_subpath(sub_part)?),
-                )
-            } else if clean.ends_with("/dotler.toml") {
-                let (repo_part, sub) = split_two_segment_slug(clean);
-                let sub_norm = match sub {
-                    Some(s) => Some(normalize_subpath(s)?),
-                    None => Some(String::new()),
-                };
-                (format!("https://gitlab.com/{repo_part}.git"), sub_norm)
-            } else {
-                (
-                    format!("https://gitlab.com/{}.git", clean.trim_end_matches(".git")),
-                    None,
-                )
-            }
+            parse_gitlab_shorthand(raw, slug)?
         } else if let Some(slug) = trimmed
             .strip_prefix("cb:")
             .or_else(|| trimmed.strip_prefix("codeberg:"))
@@ -213,6 +192,33 @@ impl RemoteRepoUrl {
     }
 }
 
+fn parse_gitlab_shorthand(raw: &str, slug: &str) -> Result<(String, Option<String>), EngineError> {
+    let clean = slug.trim_matches('/');
+    if clean.is_empty() {
+        return Err(EngineError::InvalidUrlFormat {
+            url: raw.to_string(),
+            reason: "Repository slug cannot be empty".to_string(),
+        });
+    }
+    if let Some((repo_part, sub_part)) = clean.split_once(".git/") {
+        return Ok((
+            format!("https://gitlab.com/{repo_part}.git"),
+            Some(normalize_subpath(sub_part)?),
+        ));
+    }
+    if let Some(repo_part) = clean.strip_suffix("/dotler.toml") {
+        let repo_clean = repo_part.trim_end_matches('/').trim_end_matches(".git");
+        return Ok((
+            format!("https://gitlab.com/{repo_clean}.git"),
+            Some(String::new()),
+        ));
+    }
+    Ok((
+        format!("https://gitlab.com/{}.git", clean.trim_end_matches(".git")),
+        None,
+    ))
+}
+
 fn parse_http_repo_url(trimmed: &str) -> Result<(String, Option<String>), EngineError> {
     if let Some((left, right)) = trimmed.split_once(".git/") {
         return Ok((format!("{left}.git"), Some(normalize_subpath(right)?)));
@@ -225,13 +231,21 @@ fn parse_http_repo_url(trimmed: &str) -> Result<(String, Option<String>), Engine
             host,
             "github.com" | "codeberg.org" | "bitbucket.org" | "git.sr.ht"
         );
-        if is_two_seg_host || clean_path.ends_with("/dotler.toml") {
+        if is_two_seg_host {
             let (repo_part, sub) = split_two_segment_slug(clean_path);
             let sub_norm = match sub {
                 Some(s) => Some(normalize_subpath(s)?),
                 None => None,
             };
-            return Ok((format!("{scheme}://{host}/{repo_part}.git"), sub_norm));
+            let suffix = if host == "git.sr.ht" { "" } else { ".git" };
+            return Ok((format!("{scheme}://{host}/{repo_part}{suffix}"), sub_norm));
+        }
+        if let Some(repo_part) = clean_path.strip_suffix("/dotler.toml") {
+            let repo_clean = repo_part.trim_end_matches('/').trim_end_matches(".git");
+            return Ok((
+                format!("{scheme}://{host}/{repo_clean}.git"),
+                Some(String::new()),
+            ));
         }
         if trimmed.ends_with(".git") {
             return Ok((trimmed.to_string(), None));
@@ -467,56 +481,4 @@ pub fn run_git_ls(
 ) -> Result<RemoteRepoSummary, EngineError> {
     let url = parse_url(url_raw)?;
     list_remote(&url, branch, lock)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_shorthand_prefix_url_normalization() {
-        let gh = parse_url("gh:user/repo").unwrap();
-        assert_eq!(gh.clone_url, "https://github.com/user/repo.git");
-        assert_eq!(gh.subpath, None);
-
-        assert_eq!(
-            parse_url("github:user/repo").unwrap().clone_url,
-            "https://github.com/user/repo.git"
-        );
-        assert_eq!(
-            parse_url("gl:user/repo").unwrap().clone_url,
-            "https://gitlab.com/user/repo.git"
-        );
-        assert_eq!(
-            parse_url("gitlab:user/repo").unwrap().clone_url,
-            "https://gitlab.com/user/repo.git"
-        );
-        assert_eq!(
-            parse_url("cb:user/repo").unwrap().clone_url,
-            "https://codeberg.org/user/repo.git"
-        );
-        assert_eq!(
-            parse_url("codeberg:user/repo").unwrap().clone_url,
-            "https://codeberg.org/user/repo.git"
-        );
-        assert_eq!(
-            parse_url("srht:~user/repo").unwrap().clone_url,
-            "https://git.sr.ht/~user/repo"
-        );
-        assert_eq!(
-            parse_url("sourcehut:~user/repo").unwrap().clone_url,
-            "https://git.sr.ht/~user/repo"
-        );
-        assert_eq!(
-            parse_url("bb:user/repo").unwrap().clone_url,
-            "https://bitbucket.org/user/repo.git"
-        );
-        assert_eq!(
-            parse_url("bitbucket:user/repo").unwrap().clone_url,
-            "https://bitbucket.org/user/repo.git"
-        );
-
-        assert!(parse_url("").is_err());
-        assert!(parse_url("invalid:scheme").is_err());
-    }
 }

@@ -188,3 +188,71 @@ fn plan_in_project_cwd_skips_manifest_and_group_storage_and_scopes_db_records() 
     let rel_b: Vec<&str> = plans_b.iter().map(|p| p.relative_path.as_str()).collect();
     assert_eq!(rel_b, vec![".env"]);
 }
+
+#[test]
+fn plan_detects_dual_format_and_corrupt_ciphertext_as_encryption_mismatch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home_dir = tmp.path().join("home");
+    let repo_dir = tmp.path().join("repo");
+    fs::create_dir_all(&home_dir).unwrap();
+    fs::create_dir_all(repo_dir.join("sec")).unwrap();
+    fs::write(home_dir.join("dual.env"), b"SECRET=1\n").unwrap();
+    fs::write(home_dir.join("corrupt.env"), b"SECRET=2\n").unwrap();
+
+    let pass = crate::crypto::SecretString::new("status-mismatch-pass-123".to_string());
+    let (vcfg, vkey, _) = crate::crypto::vault::init_vault(&pass).unwrap();
+    let enc_dual = vkey.encrypt_file(b"SECRET=1\n").unwrap().to_bytes();
+
+    // Both expected `.dotler.enc` AND conflicting plain file exist simultaneously:
+    fs::write(repo_dir.join("sec/dual.env.dotler.enc"), &enc_dual).unwrap();
+    fs::write(repo_dir.join("sec/dual.env"), b"SECRET=1\n").unwrap();
+    // Corrupt `.dotler.enc` while vault key is unlocked:
+    fs::write(
+        repo_dir.join("sec/corrupt.env.dotler.enc"),
+        b"corrupt-bytes",
+    )
+    .unwrap();
+
+    let toml_str = format!(
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"\"\"\ndual.env enc\ncorrupt.env enc\n\"\"\"\n",
+        vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
+    );
+    let repo_cfg = RepoConfig::parse(&toml_str).unwrap();
+    let state_db = StateDb::open(&tmp.path().join("state.db")).unwrap();
+    let lock = DotlerLock::new(tmp.path().join("dotler.lock"))
+        .acquire(Duration::from_millis(500), Duration::from_millis(10))
+        .unwrap();
+
+    let engine = SyncEngine::new(
+        "main",
+        &repo_dir,
+        &repo_cfg,
+        &state_db,
+        vec![],
+        OsInfo::detect(),
+        Some(&vkey),
+    )
+    .with_home_dir(&home_dir);
+
+    let plans = plan(&engine, None, &lock).unwrap();
+    let dual_plan = plans
+        .iter()
+        .find(|p| p.relative_path == "dual.env")
+        .unwrap();
+    assert_eq!(dual_plan.status, FileSyncStatus::EncryptionMismatch);
+    let corrupt_plan = plans
+        .iter()
+        .find(|p| p.relative_path == "corrupt.env")
+        .unwrap();
+    assert_eq!(corrupt_plan.status, FileSyncStatus::EncryptionMismatch);
+}
+
+#[test]
+fn is_reserved_dotler_or_git_handles_unix_and_windows_separators() {
+    assert!(is_reserved_dotler_or_git(".config/dotler/config.toml"));
+    assert!(is_reserved_dotler_or_git(".config\\dotler\\config.toml"));
+    assert!(is_reserved_dotler_or_git("sub/.git/HEAD"));
+    assert!(is_reserved_dotler_or_git("sub\\.git\\HEAD"));
+    assert!(!is_reserved_dotler_or_git(".config/nvim/init.lua"));
+    assert!(!is_reserved_dotler_or_git(".config\\nvim\\init.lua"));
+}

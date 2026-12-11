@@ -69,9 +69,26 @@ impl ProgressReporter {
     }
 
     /// Computes the terminal display column width of a plain string, counting East Asian
-    /// Wide/Fullwidth characters and emojis as 2 columns.
+    /// Wide/Fullwidth characters and emojis as 2 columns, while treating zero-width joiner
+    /// sequences and skin-tone modifiers as single grapheme cells.
     pub fn display_width(s: &str) -> usize {
-        s.chars().map(char_display_width).sum()
+        let mut total = 0;
+        let mut after_zwj = false;
+        for c in s.chars() {
+            if c == '\u{200D}' {
+                after_zwj = true;
+                continue;
+            }
+            let w = char_display_width(c);
+            if after_zwj {
+                if w > 0 {
+                    after_zwj = false;
+                }
+                continue;
+            }
+            total += w;
+        }
+        total
     }
 
     /// Formats the two-line progress output for the current file, truncating both lines
@@ -208,8 +225,11 @@ impl ProgressReporter {
         rel_path: &str,
         bytes: Option<u64>,
     ) -> io::Result<()> {
-        self.current = (self.current + 1).min(self.total.max(1));
-        if !self.interactive || self.total == 0 {
+        if self.total == 0 {
+            return Ok(());
+        }
+        self.current = self.current.saturating_add(1).min(self.total);
+        if !self.interactive {
             return Ok(());
         }
 
@@ -292,9 +312,17 @@ fn shorten_home_path(path: &Path) -> String {
 
 fn char_display_width(c: char) -> usize {
     let u = c as u32;
-    if c.is_control() || (0x0300..=0x036F).contains(&u) || (0xFE00..=0xFE0F).contains(&u) {
+    if c.is_control()
+        || u == 0x200C
+        || u == 0x200D
+        || (0x0300..=0x036F).contains(&u)
+        || (0xFE00..=0xFE0F).contains(&u)
+        || (0xE0100..=0xE01EF).contains(&u)
+        || (0x1F3FB..=0x1F3FF).contains(&u)
+    {
         0
     } else if (0x1100..=0x115F).contains(&u)
+        || (0x2600..=0x27BF).contains(&u)
         || (0x2E80..=0x303E).contains(&u)
         || (0x3040..=0xA4CF).contains(&u)
         || (0xAC00..=0xD7A3).contains(&u)
@@ -456,5 +484,27 @@ mod tests {
             .unwrap();
         silent_rep.finish_to(&mut silent_buf).unwrap();
         assert!(silent_buf.is_empty());
+    }
+
+    #[test]
+    fn inc_to_with_zero_total_keeps_current_zero_and_display_width_handles_emoji_zwj() {
+        let mut rep = ProgressReporter::new(0, true);
+        let mut buf = Vec::new();
+        rep.inc_to(
+            &mut buf,
+            "nvim",
+            Path::new("~/.config/nvim"),
+            "init.lua",
+            None,
+        )
+        .unwrap();
+        assert_eq!(rep.current, 0);
+        assert!(buf.is_empty());
+
+        // U+2600..U+27BF symbols, skin-tone modifiers, and ZWJ sequences
+        assert_eq!(ProgressReporter::display_width("☀️"), 2);
+        assert_eq!(ProgressReporter::display_width("✅"), 2);
+        assert_eq!(ProgressReporter::display_width("👍🏽"), 2);
+        assert_eq!(ProgressReporter::display_width("👩\u{200D}💻"), 2);
     }
 }

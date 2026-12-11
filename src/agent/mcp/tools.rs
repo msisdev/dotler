@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agent::briefing::render_briefing;
@@ -19,6 +20,101 @@ use crate::engine::sync::{run_export, run_import};
 use crate::engine::tidy::{TidyOrphanPolicy, run_tidy};
 
 use super::{McpToolDefinition, ToolCallResult, ToolContent};
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BriefingArgs {
+    #[serde(default)]
+    cwd: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckArgs {
+    #[serde(default)]
+    repo: Option<String>,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusArgs {
+    #[serde(default)]
+    repo: Option<String>,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    skip_encrypted: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportArgs {
+    #[serde(default)]
+    repo: Option<String>,
+    #[serde(default)]
+    groups: Vec<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    dry_run: bool,
+    #[serde(default)]
+    skip_encrypted: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportArgs {
+    #[serde(default)]
+    repo: Option<String>,
+    #[serde(default)]
+    groups: Vec<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    force: bool,
+    #[serde(default)]
+    dry_run: bool,
+    #[serde(default)]
+    skip_encrypted: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TidyArgs {
+    #[serde(default)]
+    repo: Option<String>,
+    #[serde(default)]
+    groups: Vec<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    purge: bool,
+    #[serde(default)]
+    dry_run: bool,
+    #[serde(default)]
+    skip_encrypted: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitLsArgs {
+    url: String,
+    #[serde(default)]
+    branch: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VaultLsArgs {
+    #[serde(default)]
+    cwd: Option<String>,
+}
 
 /// Returns the schema definitions for all 8 exposed MCP tools.
 pub fn list_tools() -> Vec<McpToolDefinition> {
@@ -149,39 +245,26 @@ fn json_result<T: Serialize>(value: &T) -> ToolCallResult {
     text_result(serde_json::to_string_pretty(value).unwrap_or_default())
 }
 
-fn opt_str_arg(args: &Value, key: &str) -> Option<String> {
-    args.get(key).and_then(Value::as_str).map(str::to_string)
+fn parse_tool_args<T: DeserializeOwned>(tool_name: &str, args: Value) -> Result<T, String> {
+    serde_json::from_value(args).map_err(|e| format!("Invalid arguments for {tool_name}: {e}"))
 }
 
-fn bool_arg(args: &Value, key: &str) -> bool {
-    args.get(key).and_then(Value::as_bool).unwrap_or(false)
-}
-
-fn groups_arg(args: &Value) -> Vec<String> {
-    args.get("groups")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default()
-}
-
-fn parse_cwd_arg(args: &Value) -> Result<Option<PathBuf>, String> {
-    match args.get("cwd") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                return Err("Parameter 'cwd' cannot be empty.".to_string());
-            }
-            let path = expand_tilde(trimmed);
-            if !path.is_dir() {
-                return Err(format!(
-                    "Parameter 'cwd' does not point to an existing directory: '{}'.",
-                    path.display()
-                ));
-            }
-            Ok(Some(path))
-        }
-        Some(_) => Err("Parameter 'cwd' must be a string path.".to_string()),
+fn resolve_cwd_arg(cwd: Option<&str>) -> Result<Option<PathBuf>, String> {
+    let Some(raw) = cwd else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Parameter 'cwd' cannot be empty.".to_string());
     }
+    let path = expand_tilde(trimmed);
+    if !path.is_dir() {
+        return Err(format!(
+            "Parameter 'cwd' does not point to an existing directory: '{}'.",
+            path.display()
+        ));
+    }
+    Ok(Some(path))
 }
 
 fn build_mcp_context(
@@ -196,8 +279,9 @@ fn build_mcp_context(
     ctx
 }
 
-fn handle_briefing(args: &Value) -> Result<ToolCallResult, String> {
-    let cwd_arg = parse_cwd_arg(args)?;
+fn handle_briefing(args: Value) -> Result<ToolCallResult, String> {
+    let parsed: BriefingArgs = parse_tool_args("dotler_briefing", args)?;
+    let cwd_arg = resolve_cwd_arg(parsed.cwd.as_deref())?;
     let local_cfg_res = get_local_config(expand_tilde(LOCAL_CONFIG_FILE));
     let default_cfg = crate::config::local::LocalConfig::default();
     let local_cfg = local_cfg_res.get().unwrap_or(&default_cfg);
@@ -216,13 +300,12 @@ fn handle_briefing(args: &Value) -> Result<ToolCallResult, String> {
     )))
 }
 
-fn handle_check(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
-    let repo_arg = opt_str_arg(args, "repo");
-    let group_arg = args.get("group").and_then(Value::as_str);
-    let cwd_arg = parse_cwd_arg(args)?;
+fn handle_check(args: Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let parsed: CheckArgs = parse_tool_args("dotler_check", args)?;
+    let cwd_arg = resolve_cwd_arg(parsed.cwd.as_deref())?;
 
-    let ctx = build_mcp_context(repo_arg, cwd_arg, false);
-    let report = run_check(&ctx, group_arg, lock)
+    let ctx = build_mcp_context(parsed.repo, cwd_arg, false);
+    let report = run_check(&ctx, parsed.group.as_deref(), lock)
         .map_err(|e| format!("Check failed: {e}\nHint: {}", e.hint()))?;
 
     Ok(text_result(
@@ -237,110 +320,82 @@ fn handle_check(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, 
     ))
 }
 
-fn handle_status(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
-    let repo_arg = opt_str_arg(args, "repo");
-    let group_arg = args.get("group").and_then(Value::as_str);
-    let cwd_arg = parse_cwd_arg(args)?;
-    let skip_encrypted = bool_arg(args, "skip_encrypted");
+fn handle_status(args: Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let parsed: StatusArgs = parse_tool_args("dotler_status", args)?;
+    let cwd_arg = resolve_cwd_arg(parsed.cwd.as_deref())?;
 
-    let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
-    let plans = run_status(&ctx, group_arg, lock)
+    let ctx = build_mcp_context(parsed.repo, cwd_arg, parsed.skip_encrypted);
+    let plans = run_status(&ctx, parsed.group.as_deref(), lock)
         .map_err(|e| format!("Status planning failed: {e}\nHint: {}", e.hint()))?;
 
     Ok(json_result(&plans))
 }
 
-fn handle_import(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
-    let repo_arg = opt_str_arg(args, "repo");
-    let groups = groups_arg(args);
-    let cwd_arg = parse_cwd_arg(args)?;
-    let dry_run = bool_arg(args, "dry_run");
-    let skip_encrypted = bool_arg(args, "skip_encrypted");
+fn handle_import(args: Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let parsed: ImportArgs = parse_tool_args("dotler_import", args)?;
+    let cwd_arg = resolve_cwd_arg(parsed.cwd.as_deref())?;
 
-    let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
+    let ctx = build_mcp_context(parsed.repo, cwd_arg, parsed.skip_encrypted);
     let mut obs = NoopObserver;
-    let report = run_import(&ctx, &groups, false, dry_run, lock, &mut obs)
+    let report = run_import(&ctx, &parsed.groups, false, parsed.dry_run, lock, &mut obs)
         .map_err(|e| format!("Import failed: {e}\nHint: {}", e.hint()))?;
 
     Ok(json_result(&report))
 }
 
-fn handle_export(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
-    let repo_arg = opt_str_arg(args, "repo");
-    let groups = groups_arg(args);
-    let cwd_arg = parse_cwd_arg(args)?;
-    let force = bool_arg(args, "force");
-    let dry_run = bool_arg(args, "dry_run");
-    let skip_encrypted = bool_arg(args, "skip_encrypted");
+fn handle_export(args: Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let parsed: ExportArgs = parse_tool_args("dotler_export", args)?;
+    let cwd_arg = resolve_cwd_arg(parsed.cwd.as_deref())?;
 
-    let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
+    let ctx = build_mcp_context(parsed.repo, cwd_arg, parsed.skip_encrypted);
     let mut obs = NoopObserver;
-    let report = run_export(&ctx, &groups, force, dry_run, lock, &mut obs)
-        .map_err(|e| format!("Export failed: {e}\nHint: {}", e.hint()))?;
+    let report = run_export(
+        &ctx,
+        &parsed.groups,
+        parsed.force,
+        parsed.dry_run,
+        lock,
+        &mut obs,
+    )
+    .map_err(|e| format!("Export failed: {e}\nHint: {}", e.hint()))?;
 
     Ok(json_result(&report))
 }
 
-fn handle_tidy(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
-    let repo_arg = opt_str_arg(args, "repo");
-    let group_filters: Vec<String> = args
-        .get("groups")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    if let Some(obj) = args.as_object() {
-        for key in obj.keys() {
-            if !matches!(
-                key.as_str(),
-                "repo" | "groups" | "cwd" | "purge" | "dry_run" | "skip_encrypted"
-            ) {
-                return Err(format!(
-                    "Unknown argument '{key}' for dotler_tidy. Allowed arguments: repo, groups, cwd, purge, dry_run, skip_encrypted."
-                ));
-            }
-        }
-    }
-
-    let cwd_arg = parse_cwd_arg(args)?;
-    let purge = bool_arg(args, "purge");
-    let dry_run = bool_arg(args, "dry_run");
-    let skip_encrypted = bool_arg(args, "skip_encrypted");
+fn handle_tidy(args: Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let parsed: TidyArgs = parse_tool_args("dotler_tidy", args)?;
+    let cwd_arg = resolve_cwd_arg(parsed.cwd.as_deref())?;
 
     // Safe agent default is KeepOnOs (purge = false)
-    let policy = if purge {
+    let policy = if parsed.purge {
         TidyOrphanPolicy::PurgeFromOs
     } else {
         TidyOrphanPolicy::KeepOnOs
     };
 
-    let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
+    let ctx = build_mcp_context(parsed.repo, cwd_arg, parsed.skip_encrypted);
     let mut obs = NoopObserver;
-    let report = run_tidy(&ctx, &group_filters, policy, dry_run, lock, &mut obs)
+    let report = run_tidy(&ctx, &parsed.groups, policy, parsed.dry_run, lock, &mut obs)
         .map_err(|e| format!("Tidy failed: {e}\nHint: {}", e.hint()))?;
 
     Ok(json_result(&report))
 }
 
-fn handle_git_ls(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
-    let url_str = args
-        .get("url")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "Missing required parameter 'url'".to_string())?;
-    let branch = args.get("branch").and_then(Value::as_str);
-
-    let summary = run_git_ls(url_str, branch, lock)
-        .map_err(|e| format!("Failed to inspect remote Git repository: {e}"))?;
+fn handle_git_ls(args: Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let parsed: GitLsArgs = parse_tool_args("dotler_git_ls", args)?;
+    let summary = run_git_ls(&parsed.url, parsed.branch.as_deref(), lock).map_err(|e| {
+        format!(
+            "Failed to inspect remote Git repository: {e}\nHint: {}",
+            e.hint()
+        )
+    })?;
 
     Ok(json_result(&summary))
 }
 
-fn handle_vault_ls(args: &Value) -> Result<ToolCallResult, String> {
-    let cwd_arg = parse_cwd_arg(args)?;
+fn handle_vault_ls(args: Value) -> Result<ToolCallResult, String> {
+    let parsed: VaultLsArgs = parse_tool_args("dotler_vault_ls", args)?;
+    let cwd_arg = resolve_cwd_arg(parsed.cwd.as_deref())?;
     let local_cfg_res = get_local_config(expand_tilde(LOCAL_CONFIG_FILE));
     let default_cfg = crate::config::local::LocalConfig::default();
     let local_cfg = local_cfg_res.get().unwrap_or(&default_cfg);
@@ -355,14 +410,14 @@ pub(super) fn dispatch_tool(
     lock: &DotlerLockGuard,
 ) -> Result<ToolCallResult, String> {
     match name {
-        "dotler_briefing" => handle_briefing(&args),
-        "dotler_check" => handle_check(&args, lock),
-        "dotler_status" => handle_status(&args, lock),
-        "dotler_import" => handle_import(&args, lock),
-        "dotler_export" => handle_export(&args, lock),
-        "dotler_tidy" => handle_tidy(&args, lock),
-        "dotler_git_ls" => handle_git_ls(&args, lock),
-        "dotler_vault_ls" => handle_vault_ls(&args),
+        "dotler_briefing" => handle_briefing(args),
+        "dotler_check" => handle_check(args, lock),
+        "dotler_status" => handle_status(args, lock),
+        "dotler_import" => handle_import(args, lock),
+        "dotler_export" => handle_export(args, lock),
+        "dotler_tidy" => handle_tidy(args, lock),
+        "dotler_git_ls" => handle_git_ls(args, lock),
+        "dotler_vault_ls" => handle_vault_ls(args),
         unknown => Err(format!("Unknown tool: {unknown}")),
     }
 }

@@ -37,39 +37,43 @@ pub fn unlock_vault_if_needed_with_prompt(
     };
 
     let slot = VaultSlot::from_base64(&vault_cfg.password_slot)?;
+    let has_vault_id = !vault_cfg.vault_id.trim().is_empty();
 
+    // Tier 1: OS Keyring (<vault_id> slot -> default slot fallback)
+    if use_keyring {
+        if has_vault_id
+            && let Ok(Some(sec)) = OsKeyring::get_for_vault(&vault_cfg.vault_id)
+            && let Ok(key) = slot.unwrap(&sec, Some(&vault_cfg.vault_id))
+        {
+            return Ok(Some(key));
+        }
+
+        if let Ok(Some(sec)) = OsKeyring::get()
+            && let Ok(key) = slot.unwrap(&sec, Some(&vault_cfg.vault_id))
+        {
+            if has_vault_id {
+                let _ = OsKeyring::set_for_vault(&vault_cfg.vault_id, &sec);
+            }
+            return Ok(Some(key));
+        }
+    }
+
+    // Tier 2: DOTLER_PASSPHRASE environment variable
     if let Ok(env_pass) = std::env::var(PASSPHRASE_ENV_VAR) {
         let trimmed = env_pass.trim_end_matches(['\r', '\n']);
         if !trimmed.is_empty() {
             let secret = SecretString::new(trimmed.to_string());
             match slot.unwrap(&secret, Some(&vault_cfg.vault_id)) {
-                Ok(key) => return Ok(Some(key)),
+                Ok(key) => {
+                    if use_keyring && has_vault_id {
+                        let _ = OsKeyring::set_for_vault(&vault_cfg.vault_id, &secret);
+                    }
+                    return Ok(Some(key));
+                }
                 Err(e) if !is_interactive && required => return Err(EngineError::Vault(e)),
                 Err(_) => {}
             }
         }
-    }
-
-    let vault_keyring_secret = if use_keyring && !vault_cfg.vault_id.trim().is_empty() {
-        OsKeyring::get_for_vault(&vault_cfg.vault_id).ok().flatten()
-    } else {
-        None
-    };
-    if let Some(ref sec) = vault_keyring_secret
-        && let Ok(key) = slot.unwrap(sec, Some(&vault_cfg.vault_id))
-    {
-        return Ok(Some(key));
-    }
-
-    let default_keyring_secret = if use_keyring {
-        OsKeyring::get().ok().flatten()
-    } else {
-        None
-    };
-    if let Some(ref sec) = default_keyring_secret
-        && let Ok(key) = slot.unwrap(sec, Some(&vault_cfg.vault_id))
-    {
-        return Ok(Some(key));
     }
 
     if !required {
@@ -85,6 +89,7 @@ pub fn unlock_vault_if_needed_with_prompt(
         return Err(EngineError::VaultLocked { reason });
     }
 
+    // Tier 3: Interactive TTY prompt
     let prefix = prompt_prefix.unwrap_or("Enter dotler vault passphrase");
     let prompt_msg = match vault_cfg
         .vault_hint
@@ -99,7 +104,7 @@ pub fn unlock_vault_if_needed_with_prompt(
         .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
     let key = slot.unwrap(&resolved.secret, Some(&vault_cfg.vault_id))?;
 
-    if use_keyring && vault_keyring_secret.is_none() {
+    if use_keyring {
         let _ = OsKeyring::set_with_fallback(Some(&vault_cfg.vault_id), &resolved.secret);
     }
 
@@ -121,16 +126,7 @@ pub fn resolve_old_passphrase_for_vaults(
         })
     };
 
-    if let Ok(env_pass) = std::env::var(PASSPHRASE_ENV_VAR) {
-        let trimmed = env_pass.trim_end_matches(['\r', '\n']);
-        if !trimmed.is_empty() {
-            let secret = SecretString::new(trimmed.to_string());
-            if matches_any(&secret) || !is_interactive {
-                return Ok(secret);
-            }
-        }
-    }
-
+    // Tier 1: OS Keyring (<vault_id> slots -> default slot)
     if use_keyring {
         for (_, _, vcfg) in vault_targets {
             if !vcfg.vault_id.trim().is_empty()
@@ -144,6 +140,17 @@ pub fn resolve_old_passphrase_for_vaults(
             && matches_any(&sec)
         {
             return Ok(sec);
+        }
+    }
+
+    // Tier 2: DOTLER_PASSPHRASE environment variable
+    if let Ok(env_pass) = std::env::var(PASSPHRASE_ENV_VAR) {
+        let trimmed = env_pass.trim_end_matches(['\r', '\n']);
+        if !trimmed.is_empty() {
+            let secret = SecretString::new(trimmed.to_string());
+            if matches_any(&secret) || !is_interactive {
+                return Ok(secret);
+            }
         }
     }
 
@@ -398,5 +405,110 @@ mod tests {
             .unwrap();
         assert_eq!(unlocked.vault_id(), expected_key.vault_id());
         assert!(OsKeyring::get().unwrap().is_none());
+    }
+
+    #[test]
+    fn test_stale_vault_keyring_slot_healed_on_prompt_default_and_env_unlock() {
+        let _guard = crate::crypto::keyring::MockKeyringGuard::new();
+        unsafe {
+            std::env::remove_var(PASSPHRASE_ENV_VAR);
+        }
+
+        let valid_pass = SecretString::new("valid-vault-pass-123".to_string());
+        let stale_pass = SecretString::new("stale-wrong-pass-000".to_string());
+        let (vault_cfg, expected_key, _) = init_vault(&valid_pass).unwrap();
+        let repo_cfg = RepoConfig {
+            vault: Some(vault_cfg.clone()),
+            ..Default::default()
+        };
+
+        // 1. Stale <vault_id> slot healed via interactive prompt
+        OsKeyring::set_for_vault(&vault_cfg.vault_id, &stale_pass).unwrap();
+        OsKeyring::push_mock_prompt_reply("valid-vault-pass-123");
+        let unlocked_prompt = unlock_vault_if_needed(&repo_cfg, true, true, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(unlocked_prompt.vault_id(), expected_key.vault_id());
+        assert_eq!(
+            crate::crypto::ExposeSecret::expose_secret(
+                &OsKeyring::get_for_vault(&vault_cfg.vault_id)
+                    .unwrap()
+                    .unwrap()
+            ),
+            "valid-vault-pass-123"
+        );
+
+        // 2. Stale <vault_id> slot healed via default fallback slot
+        OsKeyring::set_for_vault(&vault_cfg.vault_id, &stale_pass).unwrap();
+        OsKeyring::set(&valid_pass).unwrap();
+        let unlocked_default = unlock_vault_if_needed(&repo_cfg, true, false, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(unlocked_default.vault_id(), expected_key.vault_id());
+        assert_eq!(
+            crate::crypto::ExposeSecret::expose_secret(
+                &OsKeyring::get_for_vault(&vault_cfg.vault_id)
+                    .unwrap()
+                    .unwrap()
+            ),
+            "valid-vault-pass-123"
+        );
+
+        // 3. Stale <vault_id> slot (and stale default) falls through to Tier 2 DOTLER_PASSPHRASE and heals <vault_id>
+        OsKeyring::set_for_vault(&vault_cfg.vault_id, &stale_pass).unwrap();
+        OsKeyring::set(&stale_pass).unwrap();
+        unsafe {
+            std::env::set_var(PASSPHRASE_ENV_VAR, "valid-vault-pass-123");
+        }
+        let unlocked_env = unlock_vault_if_needed(&repo_cfg, true, false, true)
+            .unwrap()
+            .unwrap();
+        unsafe {
+            std::env::remove_var(PASSPHRASE_ENV_VAR);
+        }
+        assert_eq!(unlocked_env.vault_id(), expected_key.vault_id());
+        assert_eq!(
+            crate::crypto::ExposeSecret::expose_secret(
+                &OsKeyring::get_for_vault(&vault_cfg.vault_id)
+                    .unwrap()
+                    .unwrap()
+            ),
+            "valid-vault-pass-123"
+        );
+    }
+
+    #[test]
+    fn test_unlock_and_resolve_prefer_tier1_keyring_over_tier2_env_var() {
+        let _guard = crate::crypto::keyring::MockKeyringGuard::new();
+        let valid_pass = SecretString::new("keyring-tier1-pass-777".to_string());
+        let (vault_cfg, expected_key, _) = init_vault(&valid_pass).unwrap();
+        let repo_cfg = RepoConfig {
+            vault: Some(vault_cfg.clone()),
+            ..Default::default()
+        };
+
+        OsKeyring::set_for_vault(&vault_cfg.vault_id, &valid_pass).unwrap();
+        unsafe {
+            std::env::set_var(PASSPHRASE_ENV_VAR, "wrong-env-pass-999");
+        }
+
+        let unlocked = unlock_vault_if_needed(&repo_cfg, true, false, true)
+            .expect("Tier 1 valid keyring must succeed before Tier 2 env var")
+            .unwrap();
+        assert_eq!(unlocked.vault_id(), expected_key.vault_id());
+
+        let targets = vec![(
+            "primary".to_string(),
+            PathBuf::from("/tmp/dummy"),
+            vault_cfg,
+        )];
+        let resolved = resolve_old_passphrase_for_vaults(&targets, true, false).unwrap();
+        unsafe {
+            std::env::remove_var(PASSPHRASE_ENV_VAR);
+        }
+        assert_eq!(
+            crate::crypto::ExposeSecret::expose_secret(&resolved),
+            "keyring-tier1-pass-777"
+        );
     }
 }

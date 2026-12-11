@@ -61,6 +61,37 @@ pub fn render_home_template(
     Ok(replace_home_template_tokens(text, &normalized_home).into_bytes())
 }
 
+fn is_home_path_end_boundary(next: Option<char>) -> bool {
+    match next {
+        None => true,
+        Some(c) => matches!(
+            c,
+            '/' | '\\' | '"' | '\'' | ' ' | '\t' | '\r' | '\n' | ':' | ';' | ',' | ')' | ']' | '}'
+        ),
+    }
+}
+
+fn replace_home_path_with_boundary(text: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest.find(needle) {
+        let after_idx = idx + needle.len();
+        let next_char = rest[after_idx..].chars().next();
+        if is_home_path_end_boundary(next_char) {
+            out.push_str(&rest[..idx]);
+            out.push_str(replacement);
+        } else {
+            out.push_str(&rest[..after_idx]);
+        }
+        rest = &rest[after_idx..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Reverse-substitutes occurrences of the OS home directory path into canonical `{{ $HOME }}`
 /// tokens for repository storage. Rejects binary or non-UTF-8 content.
 pub fn unrender_home_template(
@@ -79,10 +110,16 @@ pub fn unrender_home_template(
             .to_string();
         if raw_home.contains('\\') {
             let escaped_backslash_home = raw_home.replace('\\', "\\\\");
-            normalized_text = normalized_text.replace(&escaped_backslash_home, "{{ $HOME }}");
-            normalized_text = normalized_text.replace(&raw_home, "{{ $HOME }}");
+            normalized_text = replace_home_path_with_boundary(
+                &normalized_text,
+                &escaped_backslash_home,
+                "{{ $HOME }}",
+            );
+            normalized_text =
+                replace_home_path_with_boundary(&normalized_text, &raw_home, "{{ $HOME }}");
         }
-        normalized_text = normalized_text.replace(&normalized_home, "{{ $HOME }}");
+        normalized_text =
+            replace_home_path_with_boundary(&normalized_text, &normalized_home, "{{ $HOME }}");
     }
 
     Ok(normalized_text.into_bytes())
@@ -131,5 +168,41 @@ mod tests {
             unrender_home_template(&[0xff, 0xfe, 0xfd], home, "bad.utf8"),
             Err(ConfigError::InvalidTemplateContent { .. })
         ));
+    }
+
+    #[test]
+    fn test_unrender_home_template_does_not_corrupt_sibling_home_paths() {
+        let short_home = Path::new("/home/al");
+        let input = concat!(
+            "self_sub = /home/al/.ssh/config\n",
+            "self_quoted = \"/home/al\"\n",
+            "self_eol = /home/al\n",
+            "sibling_alice = /home/alice/.ssh/config\n",
+            "sibling_dash = /home/al-work/.bashrc\n",
+            "sibling_under = /home/al_2/.zshrc\n",
+            "sibling_dot = /home/al.bak/.gitconfig\n",
+            "self_eof = /home/al"
+        );
+        let unrendered = unrender_home_template(input.as_bytes(), short_home, "conf").unwrap();
+        let expected = concat!(
+            "self_sub = {{ $HOME }}/.ssh/config\n",
+            "self_quoted = \"{{ $HOME }}\"\n",
+            "self_eol = {{ $HOME }}\n",
+            "sibling_alice = /home/alice/.ssh/config\n",
+            "sibling_dash = /home/al-work/.bashrc\n",
+            "sibling_under = /home/al_2/.zshrc\n",
+            "sibling_dot = /home/al.bak/.gitconfig\n",
+            "self_eof = {{ $HOME }}"
+        );
+        assert_eq!(std::str::from_utf8(&unrendered).unwrap(), expected);
+
+        let win_home = Path::new(r"C:\Users\al");
+        let win_input = "a = C:\\Users\\al\\.ssh\nb = C:\\Users\\alice\\.ssh\nc = C:\\\\Users\\\\al\\\\.ssh\nd = C:\\\\Users\\\\alice\\\\.ssh\n";
+        let win_unrendered =
+            unrender_home_template(win_input.as_bytes(), win_home, "win.conf").unwrap();
+        assert_eq!(
+            std::str::from_utf8(&win_unrendered).unwrap(),
+            "a = {{ $HOME }}\\.ssh\nb = C:\\Users\\alice\\.ssh\nc = {{ $HOME }}\\\\.ssh\nd = C:\\\\Users\\\\alice\\\\.ssh\n"
+        );
     }
 }

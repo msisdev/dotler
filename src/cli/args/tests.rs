@@ -252,3 +252,31 @@ fn test_parse_skip_encrypted_flag() {
     let tidy = Cli::try_parse_from(["dotler", "tidy", "--skip-encrypted", "--purge"]).unwrap();
     assert!(matches!(tidy.command, Command::Tidy(a) if a.skip_encrypted && a.purge));
 }
+
+#[test]
+fn test_git_install_single_path_override_and_reject_duplicate() {
+    let single = Cli::try_parse_from([
+        "dotler",
+        "git",
+        "install",
+        "gh:u/r",
+        "nvim",
+        "-p",
+        "~/custom/nvim",
+    ])
+    .unwrap();
+    assert!(matches!(
+        single.command,
+        Command::Git {
+            command: GitCommand::Install(ref a)
+        } if a.path.as_deref() == Some(std::path::Path::new("~/custom/nvim"))
+    ));
+
+    // Passing -p twice must fail instead of silently dropping the second override
+    assert!(
+        Cli::try_parse_from([
+            "dotler", "git", "install", "gh:u/r", "nvim", "-p", "~/first", "-p", "~/second",
+        ])
+        .is_err()
+    );
+}

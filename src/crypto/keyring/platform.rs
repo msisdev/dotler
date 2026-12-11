@@ -1,10 +1,13 @@
 use super::KeyringError;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use super::{KEYRING_DEFAULT_USER, KEYRING_SERVICE_NAME};
+use crate::crypto::SecretString;
+#[cfg(target_os = "macos")]
+use zeroize::Zeroize;
 
 #[cfg(target_os = "macos")]
-pub(super) fn get_password(account: &str) -> Result<Option<String>, KeyringError> {
-    let out = std::process::Command::new("/usr/bin/security")
+pub(super) fn get_password(account: &str) -> Result<Option<SecretString>, KeyringError> {
+    let mut out = std::process::Command::new("/usr/bin/security")
         .args([
             "find-generic-password",
             "-s",
@@ -16,12 +19,19 @@ pub(super) fn get_password(account: &str) -> Result<Option<String>, KeyringError
         .output()
         .map_err(|e| KeyringError::BackendError(e.to_string()))?;
     if !out.status.success() {
+        out.stdout.zeroize();
         return Ok(None);
     }
-    let pass = String::from_utf8_lossy(&out.stdout)
-        .trim_end_matches(['\r', '\n'])
-        .to_string();
-    Ok(if pass.is_empty() { None } else { Some(pass) })
+    let mut pass = String::from_utf8_lossy(&out.stdout).into_owned();
+    out.stdout.zeroize();
+    let trimmed_len = pass.trim_end_matches(['\r', '\n']).len();
+    pass.truncate(trimmed_len);
+    if pass.is_empty() {
+        pass.zeroize();
+        Ok(None)
+    } else {
+        Ok(Some(SecretString::new(pass)))
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -85,7 +95,7 @@ pub(super) fn delete_all_passwords(vault_ids: &[String]) -> Result<(), KeyringEr
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(super) fn get_password(account: &str) -> Result<Option<String>, KeyringError> {
+pub(super) fn get_password(account: &str) -> Result<Option<SecretString>, KeyringError> {
     crate::crypto::secret_service::get_password(account)
 }
 
@@ -105,7 +115,7 @@ pub(super) fn delete_all_passwords(vault_ids: &[String]) -> Result<(), KeyringEr
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn get_password(account: &str) -> Result<Option<String>, KeyringError> {
+pub(super) fn get_password(account: &str) -> Result<Option<SecretString>, KeyringError> {
     win_cred::read(account)
 }
 
@@ -134,7 +144,9 @@ pub(super) fn delete_all_passwords(vault_ids: &[String]) -> Result<(), KeyringEr
 #[cfg(target_os = "windows")]
 mod win_cred {
     use super::{KEYRING_SERVICE_NAME, KeyringError};
+    use crate::crypto::SecretString;
     use std::ffi::c_void;
+    use zeroize::Zeroizing;
 
     const CRED_TYPE_GENERIC: u32 = 1;
     const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
@@ -182,7 +194,7 @@ mod win_cred {
         to_wide(&format!("{account}.{KEYRING_SERVICE_NAME}"))
     }
 
-    pub fn read(account: &str) -> Result<Option<String>, KeyringError> {
+    pub fn read(account: &str) -> Result<Option<SecretString>, KeyringError> {
         let target = target_name(account);
         let mut cred_ptr: *mut CredentialW = std::ptr::null_mut();
         let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred_ptr) };
@@ -195,17 +207,17 @@ mod win_cred {
                 cred.credential_blob,
                 cred.credential_blob_size as usize,
             );
-            let s = String::from_utf8_lossy(slice).to_string();
+            let s = String::from_utf8_lossy(slice).into_owned();
             CredFree(cred_ptr.cast());
             s
         };
-        Ok(Some(pass))
+        Ok(Some(SecretString::new(pass)))
     }
 
     pub fn write(account: &str, secret: &str) -> Result<(), KeyringError> {
         let mut target = target_name(account);
         let mut user = to_wide(account);
-        let mut blob = secret.as_bytes().to_vec();
+        let mut blob = Zeroizing::new(secret.as_bytes().to_vec());
         let cred = CredentialW {
             flags: 0,
             cred_type: CRED_TYPE_GENERIC,

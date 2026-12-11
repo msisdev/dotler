@@ -1,5 +1,8 @@
 //! Self-update engine: release metadata resolution, SHA-256 verification, and binary swap.
 
+#[cfg(test)]
+mod tests;
+
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -13,7 +16,7 @@ use crate::cli::commands::UpdateArgs;
 use crate::cli::output::UpdateReport;
 use crate::config::repo::OsInfo;
 use crate::engine::EngineError;
-use crate::tui::confirm::{ConfirmPrompt, confirm_proceed_to};
+use crate::tui::confirm::{ConfirmError, ConfirmPrompt, confirm_proceed_to};
 
 pub use crate::cli::channel::{
     DEFAULT_GITHUB_REPO, HOMEBREW_CORE_RELEASE_MARKER, InstallMethod, ReleaseMetadata,
@@ -227,6 +230,16 @@ fn run_cmd_success(program: &str, args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+fn powershell_single_quote_escape(value: &str) -> String {
+    value.replace('\'', "''")
+}
+
+fn format_powershell_expand_archive_cmd(archive_path: &Path, extract_dir: &Path) -> String {
+    let arch = powershell_single_quote_escape(&archive_path.to_string_lossy());
+    let dest = powershell_single_quote_escape(&extract_dir.to_string_lossy());
+    format!("Expand-Archive -Path '{arch}' -DestinationPath '{dest}' -Force")
+}
+
 fn extract_binary_from_archive(
     archive_path: &Path,
     archive_ext: &str,
@@ -240,7 +253,7 @@ fn extract_binary_from_archive(
             return Err(update_err("Archive extraction with 'tar -xzf' failed."));
         }
     } else if archive_ext == "zip" {
-        let ps_cmd = format!("Expand-Archive -Path '{arch}' -DestinationPath '{dest}' -Force");
+        let ps_cmd = format_powershell_expand_archive_cmd(archive_path, extract_dir);
         let extracted = run_cmd_success("tar", &["-xf", &arch, "-C", &dest])
             || run_cmd_success("unzip", &["-q", &arch, "-d", &dest])
             || run_cmd_success("powershell", &["-NoProfile", "-Command", &ps_cmd]);
@@ -264,11 +277,40 @@ fn extract_binary_from_archive(
     ))
 }
 
+struct TempFileGuard {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn defuse(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// Atomically replaces `target_exe` with `extracted_bin` in the same filesystem directory.
 pub fn replace_executable_atomically(
     extracted_bin: &Path,
     target_exe: &Path,
 ) -> Result<(), EngineError> {
+    if target_exe.is_dir() {
+        return Err(EngineError::AtomicReplaceFailed(format!(
+            "Target executable path '{}' is a directory.",
+            target_exe.display()
+        )));
+    }
     let parent_dir = target_exe.parent().ok_or_else(|| {
         EngineError::AtomicReplaceFailed(format!(
             "Target executable path '{}' has no parent directory.",
@@ -278,6 +320,7 @@ pub fn replace_executable_atomically(
 
     fs::create_dir_all(parent_dir)?;
     let tmp_dest = parent_dir.join(format!(".dotler-update-tmp-{}", std::process::id()));
+    let mut tmp_guard = TempFileGuard::new(tmp_dest.clone());
     fs::copy(extracted_bin, &tmp_dest)?;
 
     #[cfg(unix)]
@@ -290,18 +333,17 @@ pub fn replace_executable_atomically(
         // Rename aside active Windows binaries before placing the new executable.
         let backup_old = target_exe.with_extension("old-exe");
         let _ = fs::remove_file(&backup_old);
-        if target_exe.exists() && fs::rename(target_exe, &backup_old).is_ok() {
+        if target_exe.is_file() && fs::rename(target_exe, &backup_old).is_ok() {
             if let Err(e) = fs::rename(&tmp_dest, target_exe) {
                 let _ = fs::rename(&backup_old, target_exe);
-                let _ = fs::remove_file(&tmp_dest);
                 return Err(EngineError::Io(e));
             }
             let _ = fs::remove_file(&backup_old);
         } else {
-            let _ = fs::remove_file(&tmp_dest);
             return Err(EngineError::Io(rename_err));
         }
     }
+    tmp_guard.defuse();
     Ok(())
 }
 
@@ -400,10 +442,22 @@ fn check_update_preconditions(
             ctx.upgrade_cmd.clone(),
         )));
     }
-    if (is_interactive || ConfirmPrompt::has_mock_or_env_input()) && !args.yes && !json_mode {
+    if !args.yes && !json_mode {
+        if !is_interactive && !ConfirmPrompt::has_mock_or_env_input() {
+            return Err(EngineError::NonInteractiveConfirmationRequired {
+                command: "update".to_string(),
+            });
+        }
         let mut stderr = std::io::stderr();
-        let approved = confirm_proceed_to(&mut stderr, "update")
-            .map_err(|e| EngineError::Io(std::io::Error::other(e.to_string())))?;
+        let approved = match confirm_proceed_to(&mut stderr, "update") {
+            Ok(val) => val,
+            Err(ConfirmError::NonTtyError) => {
+                return Err(EngineError::NonInteractiveConfirmationRequired {
+                    command: "update".to_string(),
+                });
+            }
+            Err(ConfirmError::TerminalIoError(e)) => return Err(EngineError::Io(e)),
+        };
         if !approved {
             return Ok(Some(ctx.report("cancelled", false, None)));
         }
@@ -456,91 +510,4 @@ pub fn run_update(
     }
     download_and_install_release(&ctx)?;
     Ok(ctx.report("updated", false, None))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_parse_release_metadata_detects_homebrew_core_marker() {
-        let tap = parse_release_metadata(r#"{"tag_name":"v0.2.1","body":"Normal"}"#).unwrap();
-        assert_eq!(tap.version, "0.2.1");
-        assert!(!tap.homebrew_core_available);
-
-        let marker = parse_release_metadata(
-            r#"{"tag_name":"v1.0.0","body":"Notes\n<!-- dotler:homebrew-core -->"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            (marker.version.as_str(), marker.homebrew_core_available),
-            ("1.0.0", true)
-        );
-
-        let field =
-            parse_release_metadata(r#"{"tag_name":"v1.0.0","homebrew_core":true}"#).unwrap();
-        assert!(field.homebrew_core_available);
-    }
-
-    #[test]
-    fn test_verify_sha256_checksum_accepts_valid_and_rejects_tampered() {
-        let payload = b"dotler-release-binary-payload";
-        let mut hasher = Sha256::new();
-        hasher.update(payload);
-        let hex: String = hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let sha_line = format!("{hex}  dotler-x86_64-unknown-linux-musl.tar.gz\n");
-
-        assert!(verify_sha256_checksum(payload, &sha_line).is_ok());
-        assert!(verify_sha256_checksum(b"tampered-payload", &sha_line).is_err());
-        assert!(verify_sha256_checksum(payload, "not-a-valid-sha256\n").is_err());
-    }
-
-    #[test]
-    fn test_normalize_version() {
-        assert_eq!(normalize_version("v0.3.1").unwrap(), "0.3.1");
-        assert_eq!(normalize_version("0.3.1").unwrap(), "0.3.1");
-        assert!(normalize_version("").is_err());
-        assert!(normalize_version("../etc/passwd").is_err());
-    }
-
-    #[test]
-    fn test_extract_and_replace_executable_atomically() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (staging, extract_dir, install_dir) = (
-            tmp.path().join("staging"),
-            tmp.path().join("extract"),
-            tmp.path().join("bin"),
-        );
-        for d in [&staging, &extract_dir, &install_dir] {
-            fs::create_dir_all(d).unwrap();
-        }
-
-        let new_bin = b"#!/bin/sh\necho dotler v9.9.9\n";
-        fs::write(staging.join("dotler"), new_bin).unwrap();
-
-        let archive_path = tmp.path().join("dotler-test.tar.gz");
-        let status = Command::new("tar")
-            .args([
-                "-C",
-                &staging.to_string_lossy(),
-                "-czf",
-                &archive_path.to_string_lossy(),
-                "dotler",
-            ])
-            .status()
-            .unwrap();
-        assert!(status.success());
-
-        let extracted = extract_binary_from_archive(&archive_path, "tar.gz", &extract_dir).unwrap();
-        assert_eq!(fs::read(&extracted).unwrap(), new_bin);
-
-        let target_exe = install_dir.join("dotler");
-        fs::write(&target_exe, b"old-binary-bytes").unwrap();
-        replace_executable_atomically(&extracted, &target_exe).unwrap();
-        assert_eq!(fs::read(&target_exe).unwrap(), new_bin);
-    }
 }

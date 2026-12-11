@@ -80,10 +80,10 @@ impl VaultSlot {
             return Err(VaultError::InvalidSecret);
         }
 
-        let mut key_bytes = [0u8; VAULT_KEY_LEN];
+        let mut key_bytes = Zeroizing::new([0u8; VAULT_KEY_LEN]);
         key_bytes.copy_from_slice(&decrypted);
         decrypted.zeroize();
-        let vault_key = VaultKey::from_bytes(key_bytes);
+        let vault_key = VaultKey::from_bytes(*key_bytes);
 
         if let Some(expected) = expected_vault_id {
             let actual = vault_key.vault_id();

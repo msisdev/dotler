@@ -1,7 +1,7 @@
 //! Per-group and per-artifact verification helpers for `run_check`.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::config::local::WalkDir;
 use crate::config::path_security::resolve_with_existing_ancestors;
@@ -182,12 +182,12 @@ fn check_group_repo_files(
             continue;
         };
         let rel_str = rel.to_string_lossy();
-        if rel_str.split('/').any(|s| s == ".git") {
+        if has_git_component(rel) {
             continue;
         }
 
         if is_full_enc_name(&rel_str) {
-            verify_full_enc_artifact(ctx, &meta, entry.path(), &file_name, &rel_str)?;
+            verify_full_enc_artifact(ctx, &meta, entry.path(), rel, &file_name, &rel_str)?;
         } else if let Some(clean_rel) = strip_content_enc_suffix(&rel_str) {
             verify_content_enc_artifact(ctx, entry.path(), &rel_str, clean_rel, rules)?;
         } else {
@@ -197,14 +197,26 @@ fn check_group_repo_files(
     Ok(())
 }
 
+fn has_git_component(rel: &Path) -> bool {
+    rel.components().any(|c| match c {
+        Component::Normal(os) => os.to_string_lossy().split(['/', '\\']).any(|s| s == ".git"),
+        _ => false,
+    })
+}
+
 fn verify_full_enc_artifact(
     ctx: &CheckContext<'_>,
     meta: &GroupVerifyMeta<'_>,
     entry_path: &Path,
+    rel: &Path,
     file_name: &str,
     rel_str: &str,
 ) -> Result<(), EngineError> {
-    if rel_str.contains('/') || parse_fenc_filename_stem(file_name).is_none() {
+    if rel.components().count() != 1
+        || rel_str.contains('/')
+        || rel_str.contains('\\')
+        || parse_fenc_filename_stem(file_name).is_none()
+    {
         return Err(EngineError::EncryptionMismatch {
             path: entry_path.to_path_buf(),
             reason: format!(

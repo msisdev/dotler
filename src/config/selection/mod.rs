@@ -93,6 +93,13 @@ impl SelectionRule {
     }
 
     pub(crate) fn matches(&self, path: &str) -> bool {
+        let normalized_path: std::borrow::Cow<'_, str> = if path.contains('\\') {
+            std::borrow::Cow::Owned(path.replace('\\', "/"))
+        } else {
+            std::borrow::Cow::Borrowed(path)
+        };
+        let path = normalized_path.as_ref();
+
         if self.pattern == path || self.pattern == "*" {
             return true;
         }

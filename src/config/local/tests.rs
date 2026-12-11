@@ -265,6 +265,12 @@ fn test_format_home_repo_path_normalizes_and_rejects_outside_home() {
     let err = format_home_repo_path(&outside.join("dots"), &home).unwrap_err();
     assert!(matches!(err, ConfigError::InvalidHomePath { .. }));
 
+    let err_rel_escape = format_home_repo_path(&home.join("../outside/dots"), &home).unwrap_err();
+    assert!(matches!(
+        err_rel_escape,
+        ConfigError::InvalidHomePath { .. }
+    ));
+
     let err_dotler = format_home_repo_path(&home.join(".config/dotler/repo"), &home).unwrap_err();
     assert!(matches!(err_dotler, ConfigError::HardBlockedPath { .. }));
 
@@ -281,6 +287,11 @@ fn test_format_home_repo_path_normalizes_and_rejects_outside_home() {
         std::os::unix::fs::symlink(&outside, &escape_link).unwrap();
         let err_escape = format_home_repo_path(&escape_link, &home).unwrap_err();
         assert!(matches!(err_escape, ConfigError::InvalidHomePath { .. }));
+
+        let broken_escape = home.join("broken_escape");
+        std::os::unix::fs::symlink(outside.join("future_repo"), &broken_escape).unwrap();
+        let err_broken = format_home_repo_path(&broken_escape, &home).unwrap_err();
+        assert!(matches!(err_broken, ConfigError::InvalidHomePath { .. }));
     }
 }
 

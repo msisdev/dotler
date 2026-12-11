@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::crypto::ExposeSecret;
+
 use super::client::{COLLECTION_IFACE, DbusClient, ITEM_IFACE, SERVICE_IFACE, SESSION_IFACE};
 use super::wire::{
     DbusReader, DbusWriter, Endian, FIELD_INTERFACE, FIELD_MEMBER, FIELD_PATH, FIELD_REPLY_SERIAL,
@@ -44,7 +46,7 @@ fn spawn_fake_secret_service(listener: UnixListener) -> std::thread::JoinHandle<
     })
 }
 
-fn handle_fake_sasl_handshake(stream: &mut UnixStream) -> bool {
+pub(super) fn handle_fake_sasl_handshake(stream: &mut UnixStream) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut nul = [0u8; 1];
     if stream.read_exact(&mut nul).is_err() || nul[0] != 0 {
@@ -199,16 +201,16 @@ fn read_line_crlf(stream: &mut UnixStream) -> std::io::Result<String> {
     }
 }
 
-struct ServerCall {
-    serial: u32,
-    path: String,
-    iface: String,
-    member: String,
-    body: Vec<u8>,
-    endian: Endian,
+pub(super) struct ServerCall {
+    pub(super) serial: u32,
+    pub(super) path: String,
+    pub(super) iface: String,
+    pub(super) member: String,
+    pub(super) body: Vec<u8>,
+    pub(super) endian: Endian,
 }
 
-fn read_server_call(stream: &mut UnixStream) -> Result<ServerCall, ()> {
+pub(super) fn read_server_call(stream: &mut UnixStream) -> Result<ServerCall, ()> {
     let mut fixed = [0u8; 16];
     stream.read_exact(&mut fixed).map_err(|_| ())?;
     let endian = Endian::from_byte(fixed[0]).map_err(|_| ())?;
@@ -249,7 +251,7 @@ fn read_server_call(stream: &mut UnixStream) -> Result<ServerCall, ()> {
     })
 }
 
-fn send_return(
+pub(super) fn send_return(
     stream: &mut UnixStream,
     serial: u32,
     reply_serial: u32,
@@ -365,9 +367,10 @@ fn test_dbus_secret_service_roundtrip_multi_vault_over_unix_socket() {
     };
 
     let svc = "dotler-mock-svc";
-    assert_eq!(
-        get_password_on_client(&mut connect_fake(), svc, "default").unwrap(),
-        None
+    assert!(
+        get_password_on_client(&mut connect_fake(), svc, "default")
+            .unwrap()
+            .is_none()
     );
 
     set_password_on_client(&mut connect_fake(), svc, "default", "default-passphrase").unwrap();
@@ -389,19 +392,22 @@ fn test_dbus_secret_service_roundtrip_multi_vault_over_unix_socket() {
     assert_eq!(
         get_password_on_client(&mut connect_fake(), svc, "default")
             .unwrap()
-            .as_deref(),
+            .as_ref()
+            .map(|s| s.expose_secret().as_str()),
         Some("default-passphrase")
     );
     assert_eq!(
         get_password_on_client(&mut connect_fake(), svc, "a1b2c3d4e5f60718")
             .unwrap()
-            .as_deref(),
+            .as_ref()
+            .map(|s| s.expose_secret().as_str()),
         Some("vault-alpha-secret")
     );
     assert_eq!(
         get_password_on_client(&mut connect_fake(), svc, "deadbeefcafebabe")
             .unwrap()
-            .as_deref(),
+            .as_ref()
+            .map(|s| s.expose_secret().as_str()),
         Some("vault-beta-secret")
     );
 
@@ -416,39 +422,45 @@ fn test_dbus_secret_service_roundtrip_multi_vault_over_unix_socket() {
     assert_eq!(
         get_password_on_client(&mut connect_fake(), svc, "a1b2c3d4e5f60718")
             .unwrap()
-            .as_deref(),
+            .as_ref()
+            .map(|s| s.expose_secret().as_str()),
         Some("rotated-alpha-secret")
     );
 
     // Single vault deletion preserves default and other vault
     delete_password_on_client(&mut connect_fake(), svc, "a1b2c3d4e5f60718").unwrap();
-    assert_eq!(
-        get_password_on_client(&mut connect_fake(), svc, "a1b2c3d4e5f60718").unwrap(),
-        None
+    assert!(
+        get_password_on_client(&mut connect_fake(), svc, "a1b2c3d4e5f60718")
+            .unwrap()
+            .is_none()
     );
     assert_eq!(
         get_password_on_client(&mut connect_fake(), svc, "default")
             .unwrap()
-            .as_deref(),
+            .as_ref()
+            .map(|s| s.expose_secret().as_str()),
         Some("default-passphrase")
     );
     assert_eq!(
         get_password_on_client(&mut connect_fake(), svc, "deadbeefcafebabe")
             .unwrap()
-            .as_deref(),
+            .as_ref()
+            .map(|s| s.expose_secret().as_str()),
         Some("vault-beta-secret")
     );
 
     // Bulk deletion clears remaining entries
     delete_all_passwords_on_client(&mut connect_fake(), svc, &["deadbeefcafebabe".to_string()])
         .unwrap();
-    assert_eq!(
-        get_password_on_client(&mut connect_fake(), svc, "default").unwrap(),
-        None
+    assert!(
+        get_password_on_client(&mut connect_fake(), svc, "default")
+            .unwrap()
+            .is_none()
     );
-    assert_eq!(
-        get_password_on_client(&mut connect_fake(), svc, "deadbeefcafebabe").unwrap(),
-        None
+    assert!(
+        get_password_on_client(&mut connect_fake(), svc, "deadbeefcafebabe")
+            .unwrap()
+            .is_none()
     );
 
     if let Ok(mut stop_conn) = UnixStream::connect(&sock_path) {
@@ -477,7 +489,8 @@ fn test_live_session_bus_without_external_binaries_when_unlocked() {
         assert_eq!(
             get_password_on_client(&mut reader_client, &svc, acct)
                 .unwrap()
-                .as_deref(),
+                .as_ref()
+                .map(|s| s.expose_secret().as_str()),
             Some("native-dbus-secret-123")
         );
 
@@ -490,7 +503,8 @@ fn test_live_session_bus_without_external_binaries_when_unlocked() {
         assert_eq!(
             get_password_on_client(&mut verify_client, &svc, acct)
                 .unwrap()
-                .as_deref(),
+                .as_ref()
+                .map(|s| s.expose_secret().as_str()),
             Some("native-dbus-secret-456")
         );
 
@@ -500,9 +514,10 @@ fn test_live_session_bus_without_external_binaries_when_unlocked() {
 
         let mut final_client =
             DbusClient::from_stream(connect_session_bus().unwrap(), false).unwrap();
-        assert_eq!(
-            get_password_on_client(&mut final_client, &svc, acct).unwrap(),
-            None
+        assert!(
+            get_password_on_client(&mut final_client, &svc, acct)
+                .unwrap()
+                .is_none()
         );
     }
 }

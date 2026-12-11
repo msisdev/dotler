@@ -156,9 +156,6 @@ pub struct GitCloneArgs {
     #[arg(short, long, help = "Remote branch name")]
     pub branch: Option<String>,
 
-    #[arg(short, long, help = "Target device profile for group resolution")]
-    pub device: Option<String>,
-
     #[arg(short = 'y', long = "yes", help = "Skip confirmation prompt")]
     pub yes: bool,
 
@@ -177,9 +174,9 @@ pub struct GitInstallArgs {
     #[arg(
         short,
         long,
-        help = "Custom target path override (e.g. group=~/custom/path)"
+        help = "Custom target directory path override (e.g. ~/custom/path)"
     )]
-    pub path: Vec<String>,
+    pub path: Option<PathBuf>,
 
     #[arg(short, long, help = "Remote branch name")]
     pub branch: Option<String>,

@@ -1,4 +1,5 @@
 use sha2::{Digest, Sha256};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::crypto::vault::VaultError;
 use crate::crypto::{ExposeSecret, SecretString, fill_random_bytes};
@@ -231,11 +232,13 @@ impl std::fmt::Debug for RecoveryMnemonic {
 
 impl RecoveryMnemonic {
     pub fn generate() -> Result<Self, VaultError> {
-        let mut entropy = [0u8; 16];
-        fill_random_bytes(&mut entropy);
-        let checksum_byte = Sha256::digest(entropy)[0] & 0xF0;
-        let mut buf = [0u8; 17];
-        buf[0..16].copy_from_slice(&entropy);
+        let mut entropy = Zeroizing::new([0u8; 16]);
+        fill_random_bytes(&mut *entropy);
+        let mut checksum_hash = Sha256::digest(*entropy);
+        let checksum_byte = checksum_hash[0] & 0xF0;
+        checksum_hash.zeroize();
+        let mut buf = Zeroizing::new([0u8; 17]);
+        buf[0..16].copy_from_slice(&*entropy);
         buf[16] = checksum_byte;
 
         let mut words = Vec::with_capacity(12);
@@ -259,7 +262,7 @@ impl RecoveryMnemonic {
                 words.len()
             )));
         }
-        let mut buf = [0u8; 17];
+        let mut buf = Zeroizing::new([0u8; 17]);
         for (i, &word) in words.iter().enumerate() {
             let idx = WORDS.binary_search(&word).map_err(|_| {
                 VaultError::InvalidMnemonic(format!("Invalid mnemonic word: '{word}'"))
@@ -271,7 +274,9 @@ impl RecoveryMnemonic {
                 }
             }
         }
-        let expected_cs = Sha256::digest(&buf[0..16])[0] & 0xF0;
+        let mut hash = Sha256::digest(&buf[0..16]);
+        let expected_cs = hash[0] & 0xF0;
+        hash.zeroize();
         if buf[16] != expected_cs {
             return Err(VaultError::InvalidMnemonic(
                 "Invalid mnemonic phrase: checksum mismatch".to_string(),

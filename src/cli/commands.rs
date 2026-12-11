@@ -264,7 +264,15 @@ fn handle_update<W: Write>(
     stdout: &mut W,
     _lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
-    let data = crate::cli::update::run_update(args, is_interactive, cli.json)?;
+    let effective_args = if cli.dry_run && !args.check {
+        UpdateArgs {
+            check: true,
+            ..args.clone()
+        }
+    } else {
+        args.clone()
+    };
+    let data = crate::cli::update::run_update(&effective_args, is_interactive, cli.json)?;
     Ok(render_success_to(stdout, "update", &data, cli.json))
 }
 

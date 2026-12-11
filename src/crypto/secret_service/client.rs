@@ -1,7 +1,11 @@
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use zeroize::Zeroize;
+
+use crate::crypto::SecretString;
 use crate::crypto::keyring::KeyringError;
 
 use super::wire::{
@@ -15,6 +19,7 @@ const DBUS_PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_HEADER_FIELDS_LEN: usize = 1_048_576;
 const MAX_BODY_LEN: usize = 4_194_304;
 const MAX_SASL_LINE_LEN: usize = 512;
+const MAX_PENDING_SIGNALS: usize = 64;
 
 const DBUS_BUS_DEST: &str = "org.freedesktop.DBus";
 const DBUS_BUS_PATH: &str = "/org/freedesktop/DBus";
@@ -27,12 +32,13 @@ pub(super) const SERVICE_IFACE: &str = "org.freedesktop.Secret.Service";
 pub(super) const COLLECTION_IFACE: &str = "org.freedesktop.Secret.Collection";
 pub(super) const ITEM_IFACE: &str = "org.freedesktop.Secret.Item";
 pub(super) const SESSION_IFACE: &str = "org.freedesktop.Secret.Session";
-const PROMPT_IFACE: &str = "org.freedesktop.Secret.Prompt";
+pub(super) const PROMPT_IFACE: &str = "org.freedesktop.Secret.Prompt";
 
 pub(super) struct DbusClient {
     stream: UnixStream,
     next_serial: u32,
     allow_gui_prompt: bool,
+    pending_signals: VecDeque<DbusMessage>,
 }
 
 impl DbusClient {
@@ -58,6 +64,7 @@ impl DbusClient {
             stream,
             next_serial: 1,
             allow_gui_prompt,
+            pending_signals: VecDeque::new(),
         };
         client.sasl_authenticate()?;
         let _ = client.call(
@@ -158,9 +165,13 @@ impl DbusClient {
                 MSG_ERROR if msg.reply_serial == Some(serial) => {
                     return Err(KeyringError::BackendError(format_dbus_error(&msg)));
                 }
-                _ => {
-                    // Ignore unrelated signals or messages while awaiting our reply serial.
+                MSG_SIGNAL => {
+                    if self.pending_signals.len() >= MAX_PENDING_SIGNALS {
+                        self.pending_signals.pop_front();
+                    }
+                    self.pending_signals.push_back(msg);
                 }
+                _ => {}
             }
         }
     }
@@ -326,25 +337,21 @@ impl DbusClient {
             |w| w.write_str(""),
         )?;
 
+        // Check any signals buffered while waiting for the Prompt METHOD_RETURN.
+        while let Some(msg) = self.pending_signals.pop_front() {
+            if let Some(outcome) = check_prompt_completed_signal(&msg, prompt_path) {
+                return outcome;
+            }
+        }
+
         let _ = self.stream.set_read_timeout(Some(DBUS_PROMPT_TIMEOUT));
         let outcome = loop {
             let msg = match self.read_message() {
                 Ok(m) => m,
                 Err(e) => break Err(e),
             };
-            if msg.msg_type == MSG_SIGNAL
-                && msg.path.as_deref() == Some(prompt_path)
-                && msg.interface.as_deref() == Some(PROMPT_IFACE)
-                && msg.member.as_deref() == Some("Completed")
-            {
-                let mut r = DbusReader::new(&msg.body, msg.endian);
-                let dismissed = r.read_bool()?;
-                if dismissed {
-                    break Err(KeyringError::BackendError(
-                        "OS keyring prompt was dismissed".to_string(),
-                    ));
-                }
-                break Ok(());
+            if let Some(res) = check_prompt_completed_signal(&msg, prompt_path) {
+                break res;
             }
         };
         let _ = self.stream.set_read_timeout(Some(DBUS_IO_TIMEOUT));
@@ -355,7 +362,7 @@ impl DbusClient {
         &mut self,
         item_path: &str,
         session_path: &str,
-    ) -> Result<Option<String>, KeyringError> {
+    ) -> Result<Option<SecretString>, KeyringError> {
         let reply = self.call(
             SECRET_SERVICE_DEST,
             item_path,
@@ -369,10 +376,15 @@ impl DbusClient {
         let _ret_session = r.read_str()?;
         let _params = r.read_byte_array()?;
         let value_bytes = r.read_byte_array()?;
-        let pass = String::from_utf8_lossy(value_bytes)
-            .trim_end_matches(['\r', '\n'])
-            .to_string();
-        Ok(if pass.is_empty() { None } else { Some(pass) })
+        let mut pass = String::from_utf8_lossy(value_bytes).into_owned();
+        let trimmed_len = pass.trim_end_matches(['\r', '\n']).len();
+        pass.truncate(trimmed_len);
+        if pass.is_empty() {
+            pass.zeroize();
+            Ok(None)
+        } else {
+            Ok(Some(SecretString::new(pass)))
+        }
     }
 
     pub(super) fn delete_item(&mut self, item_path: &str) -> Result<(), KeyringError> {
@@ -394,6 +406,28 @@ impl DbusClient {
         }
         Ok(())
     }
+}
+
+fn check_prompt_completed_signal(
+    msg: &DbusMessage,
+    prompt_path: &str,
+) -> Option<Result<(), KeyringError>> {
+    if msg.msg_type == MSG_SIGNAL
+        && msg.path.as_deref() == Some(prompt_path)
+        && msg.interface.as_deref() == Some(PROMPT_IFACE)
+        && msg.member.as_deref() == Some("Completed")
+    {
+        let mut r = DbusReader::new(&msg.body, msg.endian);
+        let outcome = match r.read_bool() {
+            Ok(true) => Err(KeyringError::BackendError(
+                "OS keyring prompt was dismissed".to_string(),
+            )),
+            Ok(false) => Ok(()),
+            Err(e) => Err(e),
+        };
+        return Some(outcome);
+    }
+    None
 }
 
 #[derive(Default)]

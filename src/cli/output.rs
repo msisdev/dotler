@@ -96,25 +96,12 @@ where
     render_success_to(&mut stdout, command_name, data, json_mode)
 }
 
-fn engine_error_location(err: &crate::engine::EngineError) -> Option<String> {
-    match err {
-        crate::engine::EngineError::SyncConflict { path, .. }
-        | crate::engine::EngineError::EncryptionMismatch { path, .. }
-        | crate::engine::EngineError::HardBlockedPath { path, .. }
-        | crate::engine::EngineError::FileNotFound { path } => Some(path.display().to_string()),
-        crate::engine::EngineError::LockTimeout { .. } => {
-            Some("~/.config/dotler/dotler.lock".to_string())
-        }
-        _ => None,
-    }
-}
-
 /// Converts an [`crate::engine::EngineError`] into a structured [`JsonErrorPayload`].
 pub fn engine_error_to_json_payload(err: &crate::engine::EngineError) -> JsonErrorPayload {
     JsonErrorPayload::new(
         err.error_code(),
         err.to_string(),
-        engine_error_location(err),
+        err.location(),
         err.hint(),
     )
 }
@@ -242,5 +229,52 @@ mod tests {
         assert!(plain.contains("Error: "));
         assert!(plain.contains("Location: /tmp/missing.toml"));
         assert!(plain.contains("Hint: "));
+    }
+
+    #[test]
+    fn test_render_engine_error_forwards_granular_lock_and_config_locations() {
+        use crate::config::{ConfigError, DOTLER_LOCK_PATH, LockError};
+
+        let lock_err = EngineError::Lock(LockError::Timeout { timeout_ms: 5000 });
+        let mut stdout_buf = Vec::new();
+        let mut stderr_buf = Vec::new();
+        assert_eq!(
+            render_engine_error(&mut stdout_buf, &mut stderr_buf, &lock_err, true),
+            EXIT_AUTH_OR_LOCK_ERROR
+        );
+        let lock_payload: JsonErrorPayload =
+            serde_json::from_slice(&stdout_buf).expect("valid lock JSON payload");
+        assert_eq!(lock_payload.error_code, "LOCK_TIMEOUT");
+        assert_eq!(lock_payload.location.as_deref(), Some(DOTLER_LOCK_PATH));
+
+        stdout_buf.clear();
+        stderr_buf.clear();
+        let collision_err = EngineError::Config(ConfigError::CrossGroupFileCollision {
+            path: "~/shared.conf".to_string(),
+            group1: "base".to_string(),
+            group2: "extra".to_string(),
+        });
+        assert_eq!(
+            render_engine_error(&mut stdout_buf, &mut stderr_buf, &collision_err, false),
+            EXIT_CONFIG_OR_ARGS_ERROR
+        );
+        let plain_collision = strip_ansi(&String::from_utf8(stderr_buf).unwrap());
+        assert!(plain_collision.contains("Location: ~/shared.conf"));
+
+        stdout_buf.clear();
+        let mut stderr_attr = Vec::new();
+        let attr_err = EngineError::Config(ConfigError::InvalidSelectionAttribute {
+            line_no: 7,
+            attribute: "encrpyt".to_string(),
+            hint: "Did you mean 'enc'?".to_string(),
+        });
+        assert_eq!(
+            render_engine_error(&mut stdout_buf, &mut stderr_attr, &attr_err, true),
+            EXIT_CONFIG_OR_ARGS_ERROR
+        );
+        let attr_payload: JsonErrorPayload =
+            serde_json::from_slice(&stdout_buf).expect("valid config JSON payload");
+        assert_eq!(attr_payload.location.as_deref(), Some("dotler.toml:7"));
+        assert_eq!(attr_payload.hint, "Did you mean 'enc'?");
     }
 }

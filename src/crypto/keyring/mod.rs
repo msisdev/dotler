@@ -133,10 +133,7 @@ impl OsKeyring {
         }
         drop(lock);
 
-        Ok(platform::get_password(acct)
-            .ok()
-            .flatten()
-            .map(SecretString::new))
+        Ok(platform::get_password(acct).ok().flatten())
     }
 
     pub fn set(secret: &SecretString) -> Result<(), KeyringError> {

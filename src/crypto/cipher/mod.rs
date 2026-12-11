@@ -243,11 +243,11 @@ impl VaultKey {
             ));
         }
 
-        Ok((rel_path, Secret::new(content)))
+        Ok((rel_path, content))
     }
 }
 
-fn parse_full_enc_envelope(decrypted: &[u8]) -> Result<(String, Vec<u8>), VaultError> {
+fn parse_full_enc_envelope(decrypted: &[u8]) -> Result<(String, Secret<Vec<u8>>), VaultError> {
     if decrypted.len() < 5 {
         return Err(VaultError::InvalidEncFormat(
             "Decrypted full-encrypted envelope is truncated".to_string(),
@@ -274,7 +274,7 @@ fn parse_full_enc_envelope(decrypted: &[u8]) -> Result<(String, Vec<u8>), VaultE
         ));
     }
 
-    Ok((rel_path, decrypted[4 + path_len..].to_vec()))
+    Ok((rel_path, Secret::new(decrypted[4 + path_len..].to_vec())))
 }
 
 fn serialize_enc_envelope(vault_id: &[u8; 8], nonce: &[u8; 24], ciphertext: &[u8]) -> Vec<u8> {

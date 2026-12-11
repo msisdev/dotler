@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::agent::briefing::render_briefing;
@@ -134,6 +135,34 @@ pub fn list_tools() -> Vec<McpToolDefinition> {
     ]
 }
 
+fn text_result(text: String) -> ToolCallResult {
+    ToolCallResult {
+        content: vec![ToolContent {
+            r#type: "text".to_string(),
+            text,
+        }],
+        is_error: false,
+    }
+}
+
+fn json_result<T: Serialize>(value: &T) -> ToolCallResult {
+    text_result(serde_json::to_string_pretty(value).unwrap_or_default())
+}
+
+fn opt_str_arg(args: &Value, key: &str) -> Option<String> {
+    args.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn bool_arg(args: &Value, key: &str) -> bool {
+    args.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn groups_arg(args: &Value) -> Vec<String> {
+    args.get("groups")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
+}
+
 fn parse_cwd_arg(args: &Value) -> Result<Option<PathBuf>, String> {
     match args.get("cwd") {
         None | Some(Value::Null) => Ok(None),
@@ -167,235 +196,173 @@ fn build_mcp_context(
     ctx
 }
 
+fn handle_briefing(args: &Value) -> Result<ToolCallResult, String> {
+    let cwd_arg = parse_cwd_arg(args)?;
+    let local_cfg_res = get_local_config(expand_tilde(LOCAL_CONFIG_FILE));
+    let default_cfg = crate::config::local::LocalConfig::default();
+    let local_cfg = local_cfg_res.get().unwrap_or(&default_cfg);
+    let os_info = OsInfo::detect();
+    let ctx = build_mcp_context(None, cwd_arg, false);
+    let active_vault_id = ctx
+        .resolve_repo()
+        .ok()
+        .and_then(|r| r.repo_config.vault.map(|v| v.vault_id));
+    let keyring_ready =
+        local_cfg.use_keyring && OsKeyring::is_ready_for_vault(active_vault_id.as_deref());
+    Ok(text_result(render_briefing(
+        local_cfg,
+        &os_info,
+        keyring_ready,
+    )))
+}
+
+fn handle_check(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let repo_arg = opt_str_arg(args, "repo");
+    let group_arg = args.get("group").and_then(Value::as_str);
+    let cwd_arg = parse_cwd_arg(args)?;
+
+    let ctx = build_mcp_context(repo_arg, cwd_arg, false);
+    let report = run_check(&ctx, group_arg, lock)
+        .map_err(|e| format!("Check failed: {e}\nHint: {}", e.hint()))?;
+
+    Ok(text_result(
+        json!({
+            "ok": true,
+            "status": report.status,
+            "groups_checked": report.groups_checked,
+            "warnings": report.warnings,
+            "message": "All manifest syntax, selection rules, and path security constraints validated successfully."
+        })
+        .to_string(),
+    ))
+}
+
+fn handle_status(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let repo_arg = opt_str_arg(args, "repo");
+    let group_arg = args.get("group").and_then(Value::as_str);
+    let cwd_arg = parse_cwd_arg(args)?;
+    let skip_encrypted = bool_arg(args, "skip_encrypted");
+
+    let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
+    let plans = run_status(&ctx, group_arg, lock)
+        .map_err(|e| format!("Status planning failed: {e}\nHint: {}", e.hint()))?;
+
+    Ok(json_result(&plans))
+}
+
+fn handle_import(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let repo_arg = opt_str_arg(args, "repo");
+    let groups = groups_arg(args);
+    let cwd_arg = parse_cwd_arg(args)?;
+    let dry_run = bool_arg(args, "dry_run");
+    let skip_encrypted = bool_arg(args, "skip_encrypted");
+
+    let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
+    let mut obs = NoopObserver;
+    let report = run_import(&ctx, &groups, false, dry_run, lock, &mut obs)
+        .map_err(|e| format!("Import failed: {e}\nHint: {}", e.hint()))?;
+
+    Ok(json_result(&report))
+}
+
+fn handle_export(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let repo_arg = opt_str_arg(args, "repo");
+    let groups = groups_arg(args);
+    let cwd_arg = parse_cwd_arg(args)?;
+    let force = bool_arg(args, "force");
+    let dry_run = bool_arg(args, "dry_run");
+    let skip_encrypted = bool_arg(args, "skip_encrypted");
+
+    let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
+    let mut obs = NoopObserver;
+    let report = run_export(&ctx, &groups, force, dry_run, lock, &mut obs)
+        .map_err(|e| format!("Export failed: {e}\nHint: {}", e.hint()))?;
+
+    Ok(json_result(&report))
+}
+
+fn handle_tidy(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let repo_arg = opt_str_arg(args, "repo");
+    let group_filters: Vec<String> = args
+        .get("groups")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(obj) = args.as_object() {
+        for key in obj.keys() {
+            if !matches!(
+                key.as_str(),
+                "repo" | "groups" | "cwd" | "purge" | "dry_run" | "skip_encrypted"
+            ) {
+                return Err(format!(
+                    "Unknown argument '{key}' for dotler_tidy. Allowed arguments: repo, groups, cwd, purge, dry_run, skip_encrypted."
+                ));
+            }
+        }
+    }
+
+    let cwd_arg = parse_cwd_arg(args)?;
+    let purge = bool_arg(args, "purge");
+    let dry_run = bool_arg(args, "dry_run");
+    let skip_encrypted = bool_arg(args, "skip_encrypted");
+
+    // Safe agent default is KeepOnOs (purge = false)
+    let policy = if purge {
+        TidyOrphanPolicy::PurgeFromOs
+    } else {
+        TidyOrphanPolicy::KeepOnOs
+    };
+
+    let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
+    let mut obs = NoopObserver;
+    let report = run_tidy(&ctx, &group_filters, policy, dry_run, lock, &mut obs)
+        .map_err(|e| format!("Tidy failed: {e}\nHint: {}", e.hint()))?;
+
+    Ok(json_result(&report))
+}
+
+fn handle_git_ls(args: &Value, lock: &DotlerLockGuard) -> Result<ToolCallResult, String> {
+    let url_str = args
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Missing required parameter 'url'".to_string())?;
+    let branch = args.get("branch").and_then(Value::as_str);
+
+    let summary = run_git_ls(url_str, branch, lock)
+        .map_err(|e| format!("Failed to inspect remote Git repository: {e}"))?;
+
+    Ok(json_result(&summary))
+}
+
+fn handle_vault_ls(args: &Value) -> Result<ToolCallResult, String> {
+    let cwd_arg = parse_cwd_arg(args)?;
+    let local_cfg_res = get_local_config(expand_tilde(LOCAL_CONFIG_FILE));
+    let default_cfg = crate::config::local::LocalConfig::default();
+    let local_cfg = local_cfg_res.get().unwrap_or(&default_cfg);
+    let report = collect_vault_ls_report(local_cfg, cwd_arg.as_deref());
+
+    Ok(json_result(&report))
+}
+
 pub(super) fn dispatch_tool(
     name: &str,
     args: Value,
     lock: &DotlerLockGuard,
 ) -> Result<ToolCallResult, String> {
     match name {
-        "dotler_briefing" => {
-            let cwd_arg = parse_cwd_arg(&args)?;
-            let local_cfg_res = get_local_config(expand_tilde(LOCAL_CONFIG_FILE));
-            let default_cfg = crate::config::local::LocalConfig::default();
-            let local_cfg = local_cfg_res.get().unwrap_or(&default_cfg);
-            let os_info = OsInfo::detect();
-            let ctx = build_mcp_context(None, cwd_arg, false);
-            let active_vault_id = ctx
-                .resolve_repo()
-                .ok()
-                .and_then(|r| r.repo_config.vault.map(|v| v.vault_id));
-            let keyring_ready =
-                local_cfg.use_keyring && OsKeyring::is_ready_for_vault(active_vault_id.as_deref());
-            let briefing_text = render_briefing(local_cfg, &os_info, keyring_ready);
-            Ok(ToolCallResult {
-                content: vec![ToolContent {
-                    r#type: "text".to_string(),
-                    text: briefing_text,
-                }],
-                is_error: false,
-            })
-        }
-
-        "dotler_check" => {
-            let repo_arg = args.get("repo").and_then(Value::as_str).map(str::to_string);
-            let group_arg = args.get("group").and_then(Value::as_str);
-            let cwd_arg = parse_cwd_arg(&args)?;
-
-            let ctx = build_mcp_context(repo_arg, cwd_arg, false);
-            let report = run_check(&ctx, group_arg, lock)
-                .map_err(|e| format!("Check failed: {e}\nHint: {}", e.hint()))?;
-
-            Ok(ToolCallResult {
-                content: vec![ToolContent {
-                    r#type: "text".to_string(),
-                    text: json!({
-                        "ok": true,
-                        "status": report.status,
-                        "groups_checked": report.groups_checked,
-                        "warnings": report.warnings,
-                        "message": "All manifest syntax, selection rules, and path security constraints validated successfully."
-                    })
-                    .to_string(),
-                }],
-                is_error: false,
-            })
-        }
-
-        "dotler_status" => {
-            let repo_arg = args.get("repo").and_then(Value::as_str).map(str::to_string);
-            let group_arg = args.get("group").and_then(Value::as_str);
-            let cwd_arg = parse_cwd_arg(&args)?;
-            let skip_encrypted = args
-                .get("skip_encrypted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-
-            let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
-            let plans = run_status(&ctx, group_arg, lock)
-                .map_err(|e| format!("Status planning failed: {e}\nHint: {}", e.hint()))?;
-
-            Ok(ToolCallResult {
-                content: vec![ToolContent {
-                    r#type: "text".to_string(),
-                    text: serde_json::to_string_pretty(&plans).unwrap_or_default(),
-                }],
-                is_error: false,
-            })
-        }
-
-        "dotler_import" => {
-            let repo_arg = args.get("repo").and_then(Value::as_str).map(str::to_string);
-            let groups: Vec<String> = args
-                .get("groups")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let cwd_arg = parse_cwd_arg(&args)?;
-            let dry_run = args
-                .get("dry_run")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let skip_encrypted = args
-                .get("skip_encrypted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-
-            let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
-            let mut obs = NoopObserver;
-            let report = run_import(&ctx, &groups, false, dry_run, lock, &mut obs)
-                .map_err(|e| format!("Import failed: {e}\nHint: {}", e.hint()))?;
-
-            Ok(ToolCallResult {
-                content: vec![ToolContent {
-                    r#type: "text".to_string(),
-                    text: serde_json::to_string_pretty(&report).unwrap_or_default(),
-                }],
-                is_error: false,
-            })
-        }
-
-        "dotler_export" => {
-            let repo_arg = args.get("repo").and_then(Value::as_str).map(str::to_string);
-            let groups: Vec<String> = args
-                .get("groups")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let cwd_arg = parse_cwd_arg(&args)?;
-            let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
-            let dry_run = args
-                .get("dry_run")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let skip_encrypted = args
-                .get("skip_encrypted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-
-            let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
-            let mut obs = NoopObserver;
-            let report = run_export(&ctx, &groups, force, dry_run, lock, &mut obs)
-                .map_err(|e| format!("Export failed: {e}\nHint: {}", e.hint()))?;
-
-            Ok(ToolCallResult {
-                content: vec![ToolContent {
-                    r#type: "text".to_string(),
-                    text: serde_json::to_string_pretty(&report).unwrap_or_default(),
-                }],
-                is_error: false,
-            })
-        }
-
-        "dotler_tidy" => {
-            let repo_arg = args.get("repo").and_then(Value::as_str).map(str::to_string);
-            let group_filters: Vec<String> = args
-                .get("groups")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(obj) = args.as_object() {
-                for key in obj.keys() {
-                    if !matches!(
-                        key.as_str(),
-                        "repo" | "groups" | "cwd" | "purge" | "dry_run" | "skip_encrypted"
-                    ) {
-                        return Err(format!(
-                            "Unknown argument '{key}' for dotler_tidy. Allowed arguments: repo, groups, cwd, purge, dry_run, skip_encrypted."
-                        ));
-                    }
-                }
-            }
-
-            let cwd_arg = parse_cwd_arg(&args)?;
-            let purge = args.get("purge").and_then(Value::as_bool).unwrap_or(false);
-            let dry_run = args
-                .get("dry_run")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let skip_encrypted = args
-                .get("skip_encrypted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-
-            // Safe agent default is KeepOnOs (purge = false)
-            let policy = if purge {
-                TidyOrphanPolicy::PurgeFromOs
-            } else {
-                TidyOrphanPolicy::KeepOnOs
-            };
-
-            let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
-            let mut obs = NoopObserver;
-            let report = run_tidy(&ctx, &group_filters, policy, dry_run, lock, &mut obs)
-                .map_err(|e| format!("Tidy failed: {e}\nHint: {}", e.hint()))?;
-
-            Ok(ToolCallResult {
-                content: vec![ToolContent {
-                    r#type: "text".to_string(),
-                    text: serde_json::to_string_pretty(&report).unwrap_or_default(),
-                }],
-                is_error: false,
-            })
-        }
-
-        "dotler_git_ls" => {
-            let url_str = args
-                .get("url")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "Missing required parameter 'url'".to_string())?;
-            let branch = args.get("branch").and_then(Value::as_str);
-
-            let summary = run_git_ls(url_str, branch, lock)
-                .map_err(|e| format!("Failed to inspect remote Git repository: {e}"))?;
-
-            Ok(ToolCallResult {
-                content: vec![ToolContent {
-                    r#type: "text".to_string(),
-                    text: serde_json::to_string_pretty(&summary).unwrap_or_default(),
-                }],
-                is_error: false,
-            })
-        }
-
-        "dotler_vault_ls" => {
-            let cwd_arg = parse_cwd_arg(&args)?;
-            let local_cfg_res = get_local_config(expand_tilde(LOCAL_CONFIG_FILE));
-            let default_cfg = crate::config::local::LocalConfig::default();
-            let local_cfg = local_cfg_res.get().unwrap_or(&default_cfg);
-            let report = collect_vault_ls_report(local_cfg, cwd_arg.as_deref());
-
-            Ok(ToolCallResult {
-                content: vec![ToolContent {
-                    r#type: "text".to_string(),
-                    text: serde_json::to_string_pretty(&report).unwrap_or_default(),
-                }],
-                is_error: false,
-            })
-        }
-
+        "dotler_briefing" => handle_briefing(&args),
+        "dotler_check" => handle_check(&args, lock),
+        "dotler_status" => handle_status(&args, lock),
+        "dotler_import" => handle_import(&args, lock),
+        "dotler_export" => handle_export(&args, lock),
+        "dotler_tidy" => handle_tidy(&args, lock),
+        "dotler_git_ls" => handle_git_ls(&args, lock),
+        "dotler_vault_ls" => handle_vault_ls(&args),
         unknown => Err(format!("Unknown tool: {unknown}")),
     }
 }

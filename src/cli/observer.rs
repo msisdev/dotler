@@ -5,7 +5,9 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::cli::args::{Cli, GitCommand};
+use crate::cli::args::{
+    Cli, GitCloneArgs, GitCommand, GitInstallArgs, GitLsArgs, GitUninstallArgs,
+};
 use crate::cli::output::{EXIT_SUCCESS, InlineRender, render_success_to};
 use crate::config::local::{LOCAL_CONFIG_FILE, expand_tilde};
 use crate::config::state::DotlerLockGuard;
@@ -48,6 +50,33 @@ impl<'a, W: Write> TuiObserver<'a, W> {
             is_interactive,
             approved: false,
             progress: None,
+        }
+    }
+}
+
+/// Configuration options controlling observer mode and TUI prompts.
+pub(crate) struct ObserverOptions {
+    pub(crate) command_name: &'static str,
+    pub(crate) json_mode: bool,
+    pub(crate) view_all: bool,
+    pub(crate) yes: bool,
+    pub(crate) is_interactive: bool,
+}
+
+impl ObserverOptions {
+    pub(crate) fn from_cli(
+        command_name: &'static str,
+        cli: &Cli,
+        view_all: bool,
+        yes: bool,
+        is_interactive: bool,
+    ) -> Self {
+        Self {
+            command_name,
+            json_mode: cli.json,
+            view_all,
+            yes,
+            is_interactive,
         }
     }
 }
@@ -153,14 +182,9 @@ impl<W: Write> CommandObserver for TuiObserver<'_, W> {
 }
 
 /// Runs an engine workflow with either a silent `NoopObserver` (JSON) or `TuiObserver` (interactive).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_with_observer<W, R, O, F>(
     stdout: &mut W,
-    command_name: &'static str,
-    json_mode: bool,
-    view_all: bool,
-    yes: bool,
-    is_interactive: bool,
+    opts: ObserverOptions,
     op: F,
     to_render: impl FnOnce(R) -> O,
 ) -> Result<i32, EngineError>
@@ -169,24 +193,40 @@ where
     O: Serialize + InlineRender,
     F: FnOnce(&mut dyn CommandObserver) -> Result<R, EngineError>,
 {
-    if json_mode {
+    if opts.json_mode {
         let mut obs = NoopObserver;
         let report = op(&mut obs)?;
         return Ok(render_success_to(
             stdout,
-            command_name,
+            opts.command_name,
             &to_render(report),
             true,
         ));
     }
 
-    let mut obs = TuiObserver::new(stdout, command_name, view_all, yes, is_interactive);
+    let mut obs = TuiObserver::new(
+        stdout,
+        opts.command_name,
+        opts.view_all,
+        opts.yes,
+        opts.is_interactive,
+    );
     let report = op(&mut obs)?;
     let approved = obs.approved;
     if approved {
-        render_success_to(stdout, command_name, &to_render(report), false);
+        render_success_to(stdout, opts.command_name, &to_render(report), false);
     }
     Ok(EXIT_SUCCESS)
+}
+
+fn derive_clone_repo_name(clone_url: &str) -> &str {
+    clone_url
+        .trim_end_matches('/')
+        .trim_end_matches(".git")
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("dotfiles")
 }
 
 /// Dispatches `dotler git <ls|clone|install|uninstall>` subcommands with observer injection.
@@ -198,93 +238,108 @@ pub(crate) fn handle_git<W: Write>(
     lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
     match cmd {
-        GitCommand::Ls(args) => {
-            let summary = run_git_ls(&args.url, args.branch.as_deref(), lock)?;
-            Ok(render_success_to(stdout, "git ls", &summary, cli.json))
-        }
-        GitCommand::Clone(args) => {
-            let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
-            let parsed_url = crate::engine::remote::parse_url(&args.url)?;
-            let selectors: Vec<GroupSelector> = args
-                .groups
-                .iter()
-                .map(|s| GroupSelector::parse(s))
-                .collect();
-            let repo_name = parsed_url
-                .clone_url
-                .trim_end_matches('/')
-                .trim_end_matches(".git")
-                .rsplit('/')
-                .next()
-                .unwrap_or("dotfiles");
-            let dest = std::env::current_dir()?.join(repo_name);
-            let cfg_path = expand_tilde(LOCAL_CONFIG_FILE);
-            let dry_run = cli.dry_run;
-            execute_with_observer(
-                stdout,
-                "git clone",
-                cli.json,
-                args.all,
-                args.yes,
-                is_interactive,
-                |obs| {
-                    run_git_clone(
-                        &ctx,
-                        &args.url,
-                        &selectors,
-                        args.branch.as_deref(),
-                        &dest,
-                        Some(&cfg_path),
-                        lock,
-                        dry_run,
-                        obs,
-                    )
-                },
-                |r| r,
-            )
-        }
-        GitCommand::Install(args) => {
-            let dev_override = args.device.clone().or_else(|| cli.device.clone());
-            let ctx = CoreContext::new(cli.repo.clone(), dev_override, is_interactive);
-            let override_path = args.path.first().map(Path::new);
-            let dry_run = cli.dry_run;
-            execute_with_observer(
-                stdout,
-                "git install",
-                cli.json,
-                args.all,
-                args.yes,
-                is_interactive,
-                |obs| {
-                    run_git_install(
-                        &ctx,
-                        &args.url,
-                        &args.groups,
-                        override_path,
-                        args.branch.as_deref(),
-                        lock,
-                        dry_run,
-                        obs,
-                    )
-                },
-                |r| r,
-            )
-        }
+        GitCommand::Ls(args) => handle_git_ls(args, cli, stdout, lock),
+        GitCommand::Clone(args) => handle_git_clone(args, cli, is_interactive, stdout, lock),
+        GitCommand::Install(args) => handle_git_install(args, cli, is_interactive, stdout, lock),
         GitCommand::Uninstall(args) => {
-            let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
-            let dry_run = cli.dry_run;
-            execute_with_observer(
-                stdout,
-                "git uninstall",
-                cli.json,
-                args.all,
-                args.yes,
-                is_interactive,
-                |obs| run_git_uninstall(&ctx, &args.groups, lock, dry_run, obs),
-                |r| r,
-            )
+            handle_git_uninstall(args, cli, is_interactive, stdout, lock)
         }
     }
+}
+
+fn handle_git_ls<W: Write>(
+    args: &GitLsArgs,
+    cli: &Cli,
+    stdout: &mut W,
+    lock: &DotlerLockGuard,
+) -> Result<i32, EngineError> {
+    let summary = run_git_ls(&args.url, args.branch.as_deref(), lock)?;
+    Ok(render_success_to(stdout, "git ls", &summary, cli.json))
+}
+
+fn handle_git_clone<W: Write>(
+    args: &GitCloneArgs,
+    cli: &Cli,
+    is_interactive: bool,
+    stdout: &mut W,
+    lock: &DotlerLockGuard,
+) -> Result<i32, EngineError> {
+    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
+    let parsed_url = crate::engine::remote::parse_url(&args.url)?;
+    let selectors: Vec<GroupSelector> = args
+        .groups
+        .iter()
+        .map(|s| GroupSelector::parse(s))
+        .collect();
+    let repo_name = derive_clone_repo_name(&parsed_url.clone_url);
+    let dest = std::env::current_dir()?.join(repo_name);
+    let cfg_path = expand_tilde(LOCAL_CONFIG_FILE);
+    let dry_run = cli.dry_run;
+    execute_with_observer(
+        stdout,
+        ObserverOptions::from_cli("git clone", cli, args.all, args.yes, is_interactive),
+        |obs| {
+            run_git_clone(
+                &ctx,
+                &args.url,
+                &selectors,
+                args.branch.as_deref(),
+                &dest,
+                Some(&cfg_path),
+                lock,
+                dry_run,
+                obs,
+            )
+        },
+        |r| r,
+    )
+}
+
+fn handle_git_install<W: Write>(
+    args: &GitInstallArgs,
+    cli: &Cli,
+    is_interactive: bool,
+    stdout: &mut W,
+    lock: &DotlerLockGuard,
+) -> Result<i32, EngineError> {
+    let dev_override = args.device.clone().or_else(|| cli.device.clone());
+    let ctx = CoreContext::new(cli.repo.clone(), dev_override, is_interactive);
+    let override_path = args.path.first().map(Path::new);
+    let dry_run = cli.dry_run;
+    execute_with_observer(
+        stdout,
+        ObserverOptions::from_cli("git install", cli, args.all, args.yes, is_interactive),
+        |obs| {
+            run_git_install(
+                &ctx,
+                &args.url,
+                &args.groups,
+                override_path,
+                args.branch.as_deref(),
+                lock,
+                dry_run,
+                obs,
+            )
+        },
+        |r| r,
+    )
+}
+
+fn handle_git_uninstall<W: Write>(
+    args: &GitUninstallArgs,
+    cli: &Cli,
+    is_interactive: bool,
+    stdout: &mut W,
+    lock: &DotlerLockGuard,
+) -> Result<i32, EngineError> {
+    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
+    let dry_run = cli.dry_run;
+    execute_with_observer(
+        stdout,
+        ObserverOptions::from_cli("git uninstall", cli, args.all, args.yes, is_interactive),
+        |obs| run_git_uninstall(&ctx, &args.groups, lock, dry_run, obs),
+        |r| r,
+    )
 }
 
 #[cfg(test)]
@@ -311,5 +366,22 @@ mod tests {
             map_arrow(PlanDirection::DecryptToOs),
             PreviewArrow::DecryptToOs
         );
+    }
+
+    #[test]
+    fn test_derive_clone_repo_name_handles_urls_and_suffixes() {
+        assert_eq!(
+            derive_clone_repo_name("https://github.com/alice/my-dots.git"),
+            "my-dots"
+        );
+        assert_eq!(
+            derive_clone_repo_name("https://github.com/alice/my-dots/"),
+            "my-dots"
+        );
+        assert_eq!(
+            derive_clone_repo_name("https://example.com/"),
+            "example.com"
+        );
+        assert_eq!(derive_clone_repo_name(""), "dotfiles");
     }
 }

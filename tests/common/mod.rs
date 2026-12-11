@@ -303,18 +303,14 @@ impl CliTestSandbox {
         cmd
     }
 
-    pub fn _cmd_with_passphrase(&self, pass: &str) -> Command {
-        let mut cmd = self.cmd();
-        cmd.env("DOTLER_PASSPHRASE", pass);
-        cmd
-    }
-
     pub fn bin_cmd(&self) -> Command {
         self.cmd()
     }
 
     pub fn bin_cmd_with_passphrase(&self, pass: &str) -> Command {
-        self._cmd_with_passphrase(pass)
+        let mut cmd = self.cmd();
+        cmd.env("DOTLER_PASSPHRASE", pass);
+        cmd
     }
 
     pub fn spawn_mcp(&self) -> Child {

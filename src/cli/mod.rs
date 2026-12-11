@@ -20,11 +20,11 @@ pub use commands::{
     Cli, Command, GitCommand, VaultCommand, VaultFromCommand, VaultRotateCommand, dispatch,
 };
 pub use output::{
-    CliError, EXIT_AUTH_OR_LOCK_ERROR, EXIT_CONFIG_OR_ARGS_ERROR, EXIT_SECURITY_BLOCKED,
-    EXIT_SUCCESS, EXIT_SYNC_CONFLICT, ExportReport, InlineRender, JsonEnvelope, JsonErrorPayload,
-    UpdateReport, VaultFromReport, VaultInitReport, VaultLsReport, VaultRecoverReport,
-    VaultRepoStatusEntry, VaultRotateKeyReport, VaultRotateRecoveryReport, VaultRotateReport,
-    render_engine_error, render_error, render_error_to, render_success, render_success_to,
+    EXIT_AUTH_OR_LOCK_ERROR, EXIT_CONFIG_OR_ARGS_ERROR, EXIT_SECURITY_BLOCKED, EXIT_SUCCESS,
+    EXIT_SYNC_CONFLICT, ExportReport, InlineRender, JsonEnvelope, JsonErrorPayload, UpdateReport,
+    VaultFromReport, VaultInitReport, VaultLsReport, VaultRecoverReport, VaultRepoStatusEntry,
+    VaultRotateKeyReport, VaultRotateRecoveryReport, VaultRotateReport,
+    engine_error_to_json_payload, render_engine_error, render_success, render_success_to,
 };
 
 /// Public entry point for executing the CLI application.

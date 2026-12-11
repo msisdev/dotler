@@ -36,49 +36,9 @@ impl OsKeyring {
         is_interactive: bool,
         stdin_passphrase: Option<&str>,
     ) -> Result<ResolvedPassphrase, KeyringError> {
-        // Tier 1: Vault-specific OS Keyring slot, then default fallback slot
-        if let Some(vid) = vault_id.map(str::trim).filter(|s| !s.is_empty())
-            && let Ok(Some(secret)) = Self::get_for_vault(vid)
-        {
-            return Ok(ResolvedPassphrase {
-                secret,
-                source: PassphraseSource::OsKeyring,
-            });
-        }
-        if let Ok(Some(secret)) = Self::get() {
-            return Ok(ResolvedPassphrase {
-                secret,
-                source: PassphraseSource::OsKeyring,
-            });
-        }
-
-        // Tier 2: Stdin pipe or Environment variable
-        if let Some(pass) = stdin_passphrase {
-            let trimmed = pass.trim_end_matches(['\r', '\n']);
-            if !trimmed.is_empty() {
-                return Ok(ResolvedPassphrase {
-                    secret: SecretString::new(trimmed.to_string()),
-                    source: PassphraseSource::StdinPipe,
-                });
-            }
-        }
-
-        if let Ok(env_pass) = std::env::var(PASSPHRASE_ENV_VAR) {
-            let trimmed = env_pass.trim_end_matches(['\r', '\n']);
-            if !trimmed.is_empty() {
-                return Ok(ResolvedPassphrase {
-                    secret: SecretString::new(trimmed.to_string()),
-                    source: PassphraseSource::EnvVar,
-                });
-            }
-        }
-
-        // Tier 3: TTY prompt (only in interactive mode)
-        if !is_interactive {
-            return Err(KeyringError::PassphraseRequiredInNonInteractiveMode);
-        }
-
-        Self::prompt_passphrase_with_message("Enter dotler vault passphrase: ")
+        resolve_passphrase_cascade(vault_id, true, is_interactive, stdin_passphrase, || {
+            "Enter dotler vault passphrase: ".to_string()
+        })
     }
 
     /// Prompts the user on the interactive terminal with echo disabled across Unix and Windows.
@@ -199,6 +159,61 @@ fn read_hidden_passphrase(prompt: &str) -> Result<String, KeyringError> {
     }
 }
 
+fn resolve_passphrase_cascade(
+    vault_id: Option<&str>,
+    use_keyring: bool,
+    is_interactive: bool,
+    stdin_passphrase: Option<&str>,
+    build_prompt: impl FnOnce() -> String,
+) -> Result<ResolvedPassphrase, KeyringError> {
+    // Tier 1: Vault-specific OS Keyring slot, then default fallback slot
+    if use_keyring {
+        if let Some(vid) = vault_id.map(str::trim).filter(|s| !s.is_empty())
+            && let Ok(Some(secret)) = OsKeyring::get_for_vault(vid)
+        {
+            return Ok(ResolvedPassphrase {
+                secret,
+                source: PassphraseSource::OsKeyring,
+            });
+        }
+        if let Ok(Some(secret)) = OsKeyring::get() {
+            return Ok(ResolvedPassphrase {
+                secret,
+                source: PassphraseSource::OsKeyring,
+            });
+        }
+    }
+
+    // Tier 2: Stdin pipe or Environment variable
+    if let Some(pass) = stdin_passphrase {
+        let trimmed = pass.trim_end_matches(['\r', '\n']);
+        if !trimmed.is_empty() {
+            return Ok(ResolvedPassphrase {
+                secret: SecretString::new(trimmed.to_string()),
+                source: PassphraseSource::StdinPipe,
+            });
+        }
+    }
+
+    if let Ok(env_pass) = std::env::var(PASSPHRASE_ENV_VAR) {
+        let trimmed = env_pass.trim_end_matches(['\r', '\n']);
+        if !trimmed.is_empty() {
+            return Ok(ResolvedPassphrase {
+                secret: SecretString::new(trimmed.to_string()),
+                source: PassphraseSource::EnvVar,
+            });
+        }
+    }
+
+    // Tier 3: TTY prompt (only in interactive mode)
+    if !is_interactive {
+        return Err(KeyringError::PassphraseRequiredInNonInteractiveMode);
+    }
+
+    let prompt = build_prompt();
+    OsKeyring::prompt_passphrase_with_message(&prompt)
+}
+
 /// Creates a lazy [`Resource`](crate::config::Resource) for resolving or storing the vault passphrase.
 pub fn get_password(
     use_keyring: bool,
@@ -222,39 +237,17 @@ pub fn get_password_for_vault(
     let saver_vid = vault_id;
     crate::config::Resource::new(
         move || {
-            if use_keyring {
-                if let Some(vid) = loader_vid
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    && let Ok(Some(secret)) = OsKeyring::get_for_vault(vid)
-                {
-                    return Ok(secret);
-                }
-                if let Ok(Some(secret)) = OsKeyring::get() {
-                    return Ok(secret);
-                }
-            }
-            if let Some(ref pass) = stdin_passphrase {
-                let trimmed = pass.trim_end_matches(['\r', '\n']);
-                if !trimmed.is_empty() {
-                    return Ok(SecretString::new(trimmed.to_string()));
-                }
-            }
-            if let Ok(env_pass) = std::env::var(PASSPHRASE_ENV_VAR) {
-                let trimmed = env_pass.trim_end_matches(['\r', '\n']);
-                if !trimmed.is_empty() {
-                    return Ok(SecretString::new(trimmed.to_string()));
-                }
-            }
-            if !is_interactive {
-                return Err(KeyringError::PassphraseRequiredInNonInteractiveMode);
-            }
-            let prompt = match hint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                Some(h) => format!("Enter vault passphrase (hint: {h}): "),
-                None => "Enter vault passphrase: ".to_string(),
-            };
-            Ok(OsKeyring::prompt_passphrase_with_message(&prompt)?.secret)
+            resolve_passphrase_cascade(
+                loader_vid.as_deref(),
+                use_keyring,
+                is_interactive,
+                stdin_passphrase.as_deref(),
+                || match hint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(h) => format!("Enter vault passphrase (hint: {h}): "),
+                    None => "Enter vault passphrase: ".to_string(),
+                },
+            )
+            .map(|resolved| resolved.secret)
         },
         move |secret: &SecretString| {
             if use_keyring {

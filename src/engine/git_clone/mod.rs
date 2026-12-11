@@ -15,7 +15,7 @@ use crate::config::state::DotlerLockGuard;
 use crate::core::context::CoreContext;
 use crate::crypto::vault::VaultKey;
 use crate::engine::EngineError;
-use crate::engine::git_transport::GitRunner;
+use crate::engine::git_transport::{GitRunner, TempDirGuard};
 use crate::engine::observer::{CommandObserver, NoopObserver};
 use crate::engine::remote::{RemoteRepoUrl, discover_manifests_in_tree, parse_url};
 
@@ -57,6 +57,35 @@ pub struct CloneReport {
     pub cloned_groups: Vec<String>,
 }
 
+/// Request options for [`clone_repo_with_request`].
+#[derive(Clone, Copy)]
+pub struct CloneRequest<'a> {
+    pub url: &'a RemoteRepoUrl,
+    pub selectors: &'a [GroupSelector],
+    pub branch: Option<&'a str>,
+    pub target_dir: &'a Path,
+    pub local_config_path: Option<&'a Path>,
+    pub remote_vault_key: Option<&'a VaultKey>,
+    pub local_vault_key: Option<&'a VaultKey>,
+    pub dry_run: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct LocalVaultRekeyTarget<'a> {
+    pub(super) config: &'a VaultConfig,
+    pub(super) use_keyring: bool,
+    pub(super) is_interactive: bool,
+}
+
+/// Clones a remote dotler repository via staging workspace using [`CloneRequest`].
+pub fn clone_repo_with_request(
+    req: &CloneRequest<'_>,
+    lock: &DotlerLockGuard,
+    observer: &mut dyn CommandObserver,
+) -> Result<CloneReport, EngineError> {
+    clone_repo_inner(req, None, lock, observer)
+}
+
 /// Clones a remote dotler repository using [`NoopObserver`].
 #[allow(clippy::too_many_arguments)]
 pub fn clone_repo(
@@ -70,7 +99,7 @@ pub fn clone_repo(
     lock: &DotlerLockGuard,
 ) -> Result<CloneReport, EngineError> {
     let mut noop = NoopObserver;
-    clone_repo_with_observer(
+    let req = CloneRequest {
         url,
         selectors,
         branch,
@@ -78,17 +107,9 @@ pub fn clone_repo(
         local_config_path,
         remote_vault_key,
         local_vault_key,
-        lock,
-        false,
-        &mut noop,
-    )
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct LocalVaultRekeyTarget<'a> {
-    pub(super) config: &'a VaultConfig,
-    pub(super) use_keyring: bool,
-    pub(super) is_interactive: bool,
+        dry_run: false,
+    };
+    clone_repo_with_request(&req, lock, &mut noop)
 }
 
 /// Clones a remote dotler repository via staging workspace, optional group selection, and re-keying.
@@ -105,7 +126,7 @@ pub fn clone_repo_with_observer(
     dry_run: bool,
     observer: &mut dyn CommandObserver,
 ) -> Result<CloneReport, EngineError> {
-    clone_repo_inner(
+    let req = CloneRequest {
         url,
         selectors,
         branch,
@@ -113,67 +134,46 @@ pub fn clone_repo_with_observer(
         local_config_path,
         remote_vault_key,
         local_vault_key,
-        None,
-        lock,
         dry_run,
-        observer,
-    )
+    };
+    clone_repo_inner(&req, None, lock, observer)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn clone_repo_inner(
-    url: &RemoteRepoUrl,
-    selectors: &[GroupSelector],
-    branch: Option<&str>,
-    target_dir: &Path,
-    local_config_path: Option<&Path>,
-    remote_vault_key: Option<&VaultKey>,
-    local_vault_key: Option<&VaultKey>,
+    req: &CloneRequest<'_>,
     local_vault_target: Option<LocalVaultRekeyTarget<'_>>,
     _lock: &DotlerLockGuard,
-    dry_run: bool,
     observer: &mut dyn CommandObserver,
 ) -> Result<CloneReport, EngineError> {
-    if target_dir.exists() && target_dir.read_dir()?.next().is_some() {
+    if req.target_dir.exists() && req.target_dir.read_dir()?.next().is_some() {
         return Err(EngineError::GitError {
             operation: "clone".to_string(),
             message: format!(
                 "Destination directory '{}' already exists and is not empty",
-                target_dir.display()
+                req.target_dir.display()
             ),
         });
     }
 
-    let validated_repo_entry = if let Some(cfg_path) = local_config_path {
+    let validated_repo_entry = if let Some(cfg_path) = req.local_config_path {
         let home = resolve_home_for_config_path(cfg_path);
-        Some(format_home_repo_path(target_dir, &home)?)
+        Some(format_home_repo_path(req.target_dir, &home)?)
     } else {
         None
     };
 
-    let parent = target_dir.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
+    let parent = req.target_dir.parent().unwrap_or(Path::new("."));
+    let mut staging_guard = TempDirGuard::in_parent(parent, STAGING_CLONE_PREFIX)?;
+    let staging_dir = staging_guard.path().to_path_buf();
 
-    let rand_id: u32 = crate::crypto::random_u32();
-    let staging_dir = parent.join(format!("{STAGING_CLONE_PREFIX}{rand_id:08x}"));
-
-    struct AutoCleanup<'a>(&'a Path, bool);
-    impl<'a> Drop for AutoCleanup<'a> {
-        fn drop(&mut self) {
-            if self.1 && self.0.exists() {
-                let _ = fs::remove_dir_all(self.0);
-            }
-        }
-    }
-    let mut cleanup = AutoCleanup(&staging_dir, true);
-
-    GitRunner::clone_shallow(&url.clone_url, branch, &staging_dir)?;
-    let discovered = discover_manifests_in_tree(&staging_dir, url.subpath.as_deref(), &url.raw)?;
+    GitRunner::clone_shallow(&req.url.clone_url, req.branch, &staging_dir)?;
+    let discovered =
+        discover_manifests_in_tree(&staging_dir, req.url.subpath.as_deref(), &req.url.raw)?;
     let primary = &discovered[0];
     let repo_config = &primary.config;
     let manifest_dir = &primary.manifest_dir;
 
-    let selected_pairs = resolve_selected_pairs(repo_config, selectors)?;
+    let selected_pairs = resolve_selected_pairs(repo_config, req.selectors)?;
     let selected_groups: Vec<String> = selected_pairs
         .iter()
         .filter(|(rem, _)| !repo_config.is_anchor_only_group(rem))
@@ -187,36 +187,36 @@ fn clone_repo_inner(
     }
 
     let (preview_entries, clone_files) = build_clone_preview(
-        url,
+        req.url,
         manifest_dir,
         repo_config,
-        target_dir,
+        req.target_dir,
         &selected_pairs,
         &selected_groups,
     )?;
 
-    let approved = observer.confirm_plan(&preview_entries, dry_run)?;
-    if dry_run {
+    let approved = observer.confirm_plan(&preview_entries, req.dry_run)?;
+    if req.dry_run {
         return Ok(CloneReport {
-            repo_url: url.raw.clone(),
-            destination: target_dir.to_path_buf(),
+            repo_url: req.url.raw.clone(),
+            destination: req.target_dir.to_path_buf(),
             cloned_groups: selected_groups,
         });
     }
     if !approved {
         return Ok(CloneReport {
-            repo_url: url.raw.clone(),
-            destination: target_dir.to_path_buf(),
+            repo_url: req.url.raw.clone(),
+            destination: req.target_dir.to_path_buf(),
             cloned_groups: Vec::new(),
         });
     }
 
-    if !selectors.is_empty() {
+    if !req.selectors.is_empty() {
         apply_group_pruning_and_aliases(manifest_dir, repo_config, &selected_pairs)?;
     }
 
     // In-memory re-keying if local vault exists and differs from remote vault.
-    if let (Some(r_key), Some(l_key)) = (remote_vault_key, local_vault_key)
+    if let (Some(r_key), Some(l_key)) = (req.remote_vault_key, req.local_vault_key)
         && r_key.vault_id() != l_key.vault_id()
     {
         rekey_cloned_vault_files(manifest_dir, r_key, l_key)?;
@@ -225,13 +225,13 @@ fn clone_repo_inner(
     }
 
     if manifest_dir == &staging_dir {
-        fs::rename(&staging_dir, target_dir)?;
-        cleanup.1 = false;
+        fs::rename(&staging_dir, req.target_dir)?;
+        staging_guard.defuse();
     } else {
-        if target_dir.exists() {
-            let _ = fs::remove_dir(target_dir);
+        if req.target_dir.exists() {
+            let _ = fs::remove_dir(req.target_dir);
         }
-        fs::rename(manifest_dir, target_dir)?;
+        fs::rename(manifest_dir, req.target_dir)?;
     }
 
     let total = clone_files.len();
@@ -242,13 +242,14 @@ fn clone_repo_inner(
         observer.finish_progress();
     }
 
-    if let Some((cfg_path, repo_entry)) = local_config_path.zip(validated_repo_entry.as_deref()) {
-        register_cloned_repo(cfg_path, target_dir, repo_entry)?;
+    if let Some((cfg_path, repo_entry)) = req.local_config_path.zip(validated_repo_entry.as_deref())
+    {
+        register_cloned_repo(cfg_path, req.target_dir, repo_entry)?;
     }
 
     Ok(CloneReport {
-        repo_url: url.raw.clone(),
-        destination: target_dir.to_path_buf(),
+        repo_url: req.url.raw.clone(),
+        destination: req.target_dir.to_path_buf(),
         cloned_groups: selected_groups,
     })
 }
@@ -310,17 +311,15 @@ pub fn run_git_clone(
                 is_interactive: ctx.is_interactive,
             })
     });
-    clone_repo_inner(
-        &url,
+    let req = CloneRequest {
+        url: &url,
         selectors,
         branch,
         target_dir,
         local_config_path,
-        None,
-        None,
-        local_vault_target,
-        lock,
+        remote_vault_key: None,
+        local_vault_key: None,
         dry_run,
-        observer,
-    )
+    };
+    clone_repo_inner(&req, local_vault_target, lock, observer)
 }

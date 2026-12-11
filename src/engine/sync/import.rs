@@ -1,7 +1,7 @@
 //! Local dotfile collection (`import`) pipeline implementation.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::config::repo::{
     group_repo_dir, is_symlink, prune_empty_parent_dirs, unrender_home_template,
@@ -79,133 +79,17 @@ impl<'a> SyncEngine<'a> {
         let mut preview_entries: Vec<PlanPreviewEntry> = Vec::new();
 
         for plan in plans {
-            if is_symlink(&plan.repo_file_path) {
-                return Err(EngineError::HardBlockedPath {
-                    path: plan.repo_file_path.clone(),
-                    reason: "symbolic links are prohibited inside a dotler repository".to_string(),
-                });
+            if let Some(item) =
+                prepare_import_plan(self, plan, &home_dir, force, &mut preview_entries)?
+            {
+                prepared.push(item);
             }
-            let group_boundary = self.boundary_for_group(&plan.group_name)?;
-            validate_os_target_path_with_home(&plan.target_os_path, &group_boundary, &home_dir)?;
-            validate_repo_target_disjointness(
-                &self.repo_dir,
-                self.repo_config.groups.keys().map(String::as_str),
-                &plan.target_os_path,
-            )?;
-            if is_symlink(&plan.target_os_path) && !plan.target_os_path.is_file() {
-                return Err(EngineError::HardBlockedPath {
-                    path: plan.target_os_path.clone(),
-                    reason: "broken symbolic link at OS target path cannot be imported".to_string(),
-                });
-            }
-            if !plan.target_os_path.is_file() {
-                if !plan.target_os_path.exists()
-                    && !is_symlink(&plan.target_os_path)
-                    && plan.status == FileSyncStatus::MissingLocally
-                    && plan.db_hash.is_some()
-                {
-                    let counterparts = all_repo_paths_for_plan(self, plan);
-                    let mut repo_paths_to_remove = Vec::new();
-                    for candidate in
-                        std::iter::once(&plan.repo_file_path).chain(counterparts.iter())
-                    {
-                        if is_symlink(candidate) {
-                            return Err(EngineError::HardBlockedPath {
-                                path: candidate.clone(),
-                                reason: "symbolic links are prohibited inside a dotler repository"
-                                    .to_string(),
-                            });
-                        }
-                        if candidate.is_file() && !repo_paths_to_remove.contains(candidate) {
-                            repo_paths_to_remove.push(candidate.clone());
-                        }
-                    }
-                    if !repo_paths_to_remove.is_empty() {
-                        let direction = if plan.is_encrypted {
-                            PlanDirection::EncryptToRepo
-                        } else {
-                            PlanDirection::PlainToRepo
-                        };
-                        preview_entries.push(PlanPreviewEntry {
-                            group_name: plan.group_name.clone(),
-                            os_path: plan.target_os_path.clone(),
-                            os_action: PlanActionKind::Okay,
-                            repo_path: repo_paths_to_remove[0].clone(),
-                            repo_action: PlanActionKind::Delete,
-                            direction,
-                        });
-                    }
-                    prepared.push(PreparedImport {
-                        plan,
-                        op: PreparedImportOp::PruneDeleted {
-                            repo_paths_to_remove,
-                        },
-                    });
-                }
-                continue;
-            }
-
-            let os_bytes = fs::read(&plan.target_os_path)?;
-            let file_size = os_bytes.len() as u64;
-            let os_hash = blake3::hash(&os_bytes).to_hex().to_string();
-            let repo_payload_bytes = if plan.is_template {
-                unrender_home_template(&os_bytes, &home_dir, &plan.relative_path)?
-            } else {
-                os_bytes
-            };
-            let repo_payload_hash = blake3::hash(&repo_payload_bytes).to_hex().to_string();
-            let can_skip = can_skip_import(self, plan, &os_hash, &repo_payload_hash, force)?;
-            let counterparts = all_repo_paths_for_plan(self, plan);
-
-            let repo_action = if can_skip {
-                PlanActionKind::Okay
-            } else if plan.repo_file_path.is_file() || counterparts.iter().any(|p| p.is_file()) {
-                PlanActionKind::Overwrite
-            } else {
-                PlanActionKind::Create
-            };
-            let direction = if plan.is_encrypted {
-                PlanDirection::EncryptToRepo
-            } else {
-                PlanDirection::PlainToRepo
-            };
-
-            preview_entries.push(PlanPreviewEntry {
-                group_name: plan.group_name.clone(),
-                os_path: plan.target_os_path.clone(),
-                os_action: PlanActionKind::Okay,
-                repo_path: plan.repo_file_path.clone(),
-                repo_action,
-                direction,
-            });
-            prepared.push(PreparedImport {
-                plan,
-                op: PreparedImportOp::Write {
-                    repo_payload_bytes,
-                    os_hash,
-                    file_size,
-                    can_skip,
-                },
-            });
         }
 
         let has_updates = preview_entries.iter().any(|e| e.is_update());
         let approved = observer.confirm_plan(&preview_entries, dry_run)?;
         if dry_run {
-            let mut sim = SyncReport::default();
-            for item in &prepared {
-                match &item.op {
-                    PreparedImportOp::Write { can_skip: true, .. } => sim.skipped += 1,
-                    PreparedImportOp::Write {
-                        can_skip: false, ..
-                    } => sim.processed += 1,
-                    PreparedImportOp::PruneDeleted {
-                        repo_paths_to_remove,
-                    } if !repo_paths_to_remove.is_empty() => sim.processed += 1,
-                    PreparedImportOp::PruneDeleted { .. } => {}
-                }
-            }
-            return Ok(sim);
+            return Ok(summarize_import_dry_run(&prepared));
         }
         if has_updates && !approved {
             return Ok(SyncReport::default());
@@ -213,57 +97,7 @@ impl<'a> SyncEngine<'a> {
 
         let mut report = SyncReport::default();
         for item in prepared {
-            let plan = item.plan;
-            match item.op {
-                PreparedImportOp::Write {
-                    repo_payload_bytes,
-                    os_hash,
-                    file_size,
-                    can_skip,
-                } => {
-                    if can_skip {
-                        self.record_synced_file(plan, os_hash)?;
-                        report.skipped += 1;
-                        continue;
-                    }
-                    write_import_payload(self, plan, &repo_payload_bytes)?;
-                    self.record_synced_file(plan, os_hash)?;
-
-                    report.processed += 1;
-                    let group_base = self.group_base_for(&plan.group_name);
-                    observer.on_file_progress(
-                        &plan.group_name,
-                        &group_base,
-                        &plan.relative_path,
-                        Some(file_size),
-                    );
-                }
-                PreparedImportOp::PruneDeleted {
-                    repo_paths_to_remove,
-                } => {
-                    let has_repo_files = !repo_paths_to_remove.is_empty();
-                    let g_repo_dir = group_repo_dir(&self.repo_dir, &plan.group_name);
-                    for repo_path in &repo_paths_to_remove {
-                        if repo_path.is_file() {
-                            fs::remove_file(repo_path)?;
-                        }
-                        prune_empty_parent_dirs(repo_path, &g_repo_dir);
-                    }
-                    self.state_db
-                        .remove_synced_file(&plan.target_os_path.to_string_lossy())?;
-
-                    if has_repo_files {
-                        report.processed += 1;
-                        let group_base = self.group_base_for(&plan.group_name);
-                        observer.on_file_progress(
-                            &plan.group_name,
-                            &group_base,
-                            &plan.relative_path,
-                            None,
-                        );
-                    }
-                }
-            }
+            execute_prepared_import(self, item, &mut report, observer)?;
         }
 
         if has_updates {
@@ -271,6 +105,208 @@ impl<'a> SyncEngine<'a> {
         }
         Ok(report)
     }
+}
+
+fn prepare_import_plan<'p>(
+    engine: &SyncEngine,
+    plan: &'p FileActionPlan,
+    home_dir: &Path,
+    force: bool,
+    preview_entries: &mut Vec<PlanPreviewEntry>,
+) -> Result<Option<PreparedImport<'p>>, EngineError> {
+    if is_symlink(&plan.repo_file_path) {
+        return Err(EngineError::HardBlockedPath {
+            path: plan.repo_file_path.clone(),
+            reason: "symbolic links are prohibited inside a dotler repository".to_string(),
+        });
+    }
+    let group_boundary = engine.boundary_for_group(&plan.group_name)?;
+    validate_os_target_path_with_home(&plan.target_os_path, &group_boundary, home_dir)?;
+    validate_repo_target_disjointness(
+        &engine.repo_dir,
+        engine.repo_config.groups.keys().map(String::as_str),
+        &plan.target_os_path,
+    )?;
+    if is_symlink(&plan.target_os_path) && !plan.target_os_path.is_file() {
+        return Err(EngineError::HardBlockedPath {
+            path: plan.target_os_path.clone(),
+            reason: "broken symbolic link at OS target path cannot be imported".to_string(),
+        });
+    }
+    if !plan.target_os_path.is_file() {
+        return prepare_prune_deleted_plan(engine, plan, preview_entries);
+    }
+    prepare_write_plan(engine, plan, home_dir, force, preview_entries).map(Some)
+}
+
+fn prepare_prune_deleted_plan<'p>(
+    engine: &SyncEngine,
+    plan: &'p FileActionPlan,
+    preview_entries: &mut Vec<PlanPreviewEntry>,
+) -> Result<Option<PreparedImport<'p>>, EngineError> {
+    if plan.target_os_path.exists()
+        || is_symlink(&plan.target_os_path)
+        || plan.status != FileSyncStatus::MissingLocally
+        || plan.db_hash.is_none()
+    {
+        return Ok(None);
+    }
+
+    let counterparts = all_repo_paths_for_plan(engine, plan);
+    let mut repo_paths_to_remove = Vec::new();
+    for candidate in std::iter::once(&plan.repo_file_path).chain(counterparts.iter()) {
+        if is_symlink(candidate) {
+            return Err(EngineError::HardBlockedPath {
+                path: candidate.clone(),
+                reason: "symbolic links are prohibited inside a dotler repository".to_string(),
+            });
+        }
+        if candidate.is_file() && !repo_paths_to_remove.contains(candidate) {
+            repo_paths_to_remove.push(candidate.clone());
+        }
+    }
+    if !repo_paths_to_remove.is_empty() {
+        preview_entries.push(PlanPreviewEntry {
+            group_name: plan.group_name.clone(),
+            os_path: plan.target_os_path.clone(),
+            os_action: PlanActionKind::Okay,
+            repo_path: repo_paths_to_remove[0].clone(),
+            repo_action: PlanActionKind::Delete,
+            direction: import_direction(plan.is_encrypted),
+        });
+    }
+    Ok(Some(PreparedImport {
+        plan,
+        op: PreparedImportOp::PruneDeleted {
+            repo_paths_to_remove,
+        },
+    }))
+}
+
+fn prepare_write_plan<'p>(
+    engine: &SyncEngine,
+    plan: &'p FileActionPlan,
+    home_dir: &Path,
+    force: bool,
+    preview_entries: &mut Vec<PlanPreviewEntry>,
+) -> Result<PreparedImport<'p>, EngineError> {
+    let os_bytes = fs::read(&plan.target_os_path)?;
+    let file_size = os_bytes.len() as u64;
+    let os_hash = blake3::hash(&os_bytes).to_hex().to_string();
+    let repo_payload_bytes = if plan.is_template {
+        unrender_home_template(&os_bytes, home_dir, &plan.relative_path)?
+    } else {
+        os_bytes
+    };
+    let repo_payload_hash = blake3::hash(&repo_payload_bytes).to_hex().to_string();
+    let can_skip = can_skip_import(engine, plan, &os_hash, &repo_payload_hash, force)?;
+    let counterparts = all_repo_paths_for_plan(engine, plan);
+
+    let repo_action = if can_skip {
+        PlanActionKind::Okay
+    } else if plan.repo_file_path.is_file() || counterparts.iter().any(|p| p.is_file()) {
+        PlanActionKind::Overwrite
+    } else {
+        PlanActionKind::Create
+    };
+    preview_entries.push(PlanPreviewEntry {
+        group_name: plan.group_name.clone(),
+        os_path: plan.target_os_path.clone(),
+        os_action: PlanActionKind::Okay,
+        repo_path: plan.repo_file_path.clone(),
+        repo_action,
+        direction: import_direction(plan.is_encrypted),
+    });
+    Ok(PreparedImport {
+        plan,
+        op: PreparedImportOp::Write {
+            repo_payload_bytes,
+            os_hash,
+            file_size,
+            can_skip,
+        },
+    })
+}
+
+fn import_direction(is_encrypted: bool) -> PlanDirection {
+    if is_encrypted {
+        PlanDirection::EncryptToRepo
+    } else {
+        PlanDirection::PlainToRepo
+    }
+}
+
+fn summarize_import_dry_run(prepared: &[PreparedImport<'_>]) -> SyncReport {
+    let mut sim = SyncReport::default();
+    for item in prepared {
+        match &item.op {
+            PreparedImportOp::Write { can_skip: true, .. } => sim.skipped += 1,
+            PreparedImportOp::Write {
+                can_skip: false, ..
+            } => sim.processed += 1,
+            PreparedImportOp::PruneDeleted {
+                repo_paths_to_remove,
+            } if !repo_paths_to_remove.is_empty() => sim.processed += 1,
+            PreparedImportOp::PruneDeleted { .. } => {}
+        }
+    }
+    sim
+}
+
+fn execute_prepared_import(
+    engine: &SyncEngine,
+    item: PreparedImport<'_>,
+    report: &mut SyncReport,
+    observer: &mut dyn CommandObserver,
+) -> Result<(), EngineError> {
+    let plan = item.plan;
+    match item.op {
+        PreparedImportOp::Write {
+            repo_payload_bytes,
+            os_hash,
+            file_size,
+            can_skip,
+        } => {
+            if can_skip {
+                engine.record_synced_file(plan, os_hash)?;
+                report.skipped += 1;
+                return Ok(());
+            }
+            write_import_payload(engine, plan, &repo_payload_bytes)?;
+            engine.record_synced_file(plan, os_hash)?;
+
+            report.processed += 1;
+            let group_base = engine.group_base_for(&plan.group_name);
+            observer.on_file_progress(
+                &plan.group_name,
+                &group_base,
+                &plan.relative_path,
+                Some(file_size),
+            );
+        }
+        PreparedImportOp::PruneDeleted {
+            repo_paths_to_remove,
+        } => {
+            let has_repo_files = !repo_paths_to_remove.is_empty();
+            let g_repo_dir = group_repo_dir(&engine.repo_dir, &plan.group_name);
+            for repo_path in &repo_paths_to_remove {
+                if repo_path.is_file() {
+                    fs::remove_file(repo_path)?;
+                }
+                prune_empty_parent_dirs(repo_path, &g_repo_dir);
+            }
+            engine
+                .state_db
+                .remove_synced_file(&plan.target_os_path.to_string_lossy())?;
+
+            if has_repo_files {
+                report.processed += 1;
+                let group_base = engine.group_base_for(&plan.group_name);
+                observer.on_file_progress(&plan.group_name, &group_base, &plan.relative_path, None);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn all_repo_paths_for_plan(engine: &SyncEngine, plan: &FileActionPlan) -> Vec<PathBuf> {

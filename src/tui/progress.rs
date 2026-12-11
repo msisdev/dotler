@@ -84,6 +84,12 @@ impl ProgressReporter {
         bytes: Option<u64>,
         term_cols: usize,
     ) -> (String, String) {
+        let line1 = self.format_header_line(group_name, group_base, term_cols);
+        let line2 = Self::format_detail_line(rel_path, bytes, term_cols);
+        (line1, line2)
+    }
+
+    fn format_header_line(&self, group_name: &str, group_base: &Path, term_cols: usize) -> String {
         let bar = self.format_bar(self.current);
         let count_plain = format!("{}/{}", self.current, self.total);
         let count_str = format!(
@@ -96,7 +102,7 @@ impl ProgressReporter {
         let group_bracket = format!("[{group_name}]");
         let group_cols = Self::display_width(&group_bracket);
 
-        let line1 = if term_cols == 0
+        if term_cols == 0
             || prefix_cols + group_cols + 1 + Self::display_width(&base_short) <= term_cols
         {
             format!(
@@ -129,8 +135,10 @@ impl ProgressReporter {
             )
         } else {
             format!("{bar}  {count_str}")
-        };
+        }
+    }
 
+    fn format_detail_line(rel_path: &str, bytes: Option<u64>, term_cols: usize) -> String {
         let mut size_suffix = bytes
             .map(|b| format!(" ({})", Self::format_bytes(b)))
             .unwrap_or_default();
@@ -169,15 +177,13 @@ impl ProgressReporter {
             }
         }
 
-        let line2 = format!(
+        format!(
             "  {}{}{}{}",
             SetForegroundColor(Color::AnsiValue(7)),
             display_rel,
             size_suffix,
             ResetColor,
-        );
-
-        (line1, line2)
+        )
     }
 
     /// Formats the final completion line (`<bar>  <total>/<total>  Done`).
@@ -341,26 +347,7 @@ fn truncate_to_columns(s: &str, max_cols: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn strip_ansi(s: &str) -> String {
-        let mut out = String::new();
-        let mut chars = s.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == '\x1b' {
-                if chars.peek() == Some(&'[') {
-                    chars.next();
-                    for ch in chars.by_ref() {
-                        if ch.is_ascii_alphabetic() {
-                            break;
-                        }
-                    }
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        out
-    }
+    use crate::tui::strip_ansi;
 
     #[test]
     fn two_line_format_and_long_relative_path_filename_fallback() {

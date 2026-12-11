@@ -30,151 +30,160 @@ fn spawn_fake_secret_service(listener: UnixListener) -> std::thread::JoinHandle<
             let Ok(mut stream) = incoming else {
                 break;
             };
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let mut nul = [0u8; 1];
-            if stream.read_exact(&mut nul).is_err() || nul[0] != 0 {
+            if !handle_fake_sasl_handshake(&mut stream) {
                 break;
             }
-            let Ok(auth_line) = read_line_crlf(&mut stream) else {
-                break;
-            };
-            if !auth_line.starts_with("AUTH EXTERNAL") {
-                break;
-            }
-            if auth_line == "AUTH EXTERNAL" {
-                let _ = stream.write_all(b"DATA\r\n");
-                let _ = read_line_crlf(&mut stream);
-            }
-            if stream
-                .write_all(b"OK 0123456789abcdef0123456789abcdef\r\n")
-                .is_err()
-            {
-                break;
-            }
-            let Ok(begin_line) = read_line_crlf(&mut stream) else {
-                break;
-            };
-            if begin_line != "BEGIN" {
-                break;
-            }
-
             let mut server_serial = 100u32;
             while let Ok(call) = read_server_call(&mut stream) {
-                let call_serial = call.serial;
-                let path = call.path;
-                let iface = call.iface;
-                let member = call.member;
-                let body = call.body;
-                let endian = call.endian;
-                match (iface.as_str(), member.as_str()) {
-                    ("org.freedesktop.DBus", "Hello") => {
-                        send_return(&mut stream, server_serial, call_serial, "s", |w| {
-                            w.write_str(":1.42");
-                        });
-                    }
-                    (SERVICE_IFACE, "OpenSession") => {
-                        send_return(&mut stream, server_serial, call_serial, "vo", |w| {
-                            w.write_sig("s");
-                            w.write_str("");
-                            w.write_str("/org/freedesktop/secrets/session/s1");
-                        });
-                    }
-                    (SESSION_IFACE, "Close") => {
-                        send_return(&mut stream, server_serial, call_serial, "", |_| {});
-                        break;
-                    }
-                    (SERVICE_IFACE, "ReadAlias") => {
-                        send_return(&mut stream, server_serial, call_serial, "o", |w| {
-                            w.write_str("/org/freedesktop/secrets/collection/login");
-                        });
-                    }
-                    (SERVICE_IFACE, "Unlock") => {
-                        let mut r = DbusReader::new(&body, endian);
-                        let paths = r.read_object_path_array().unwrap_or_default();
-                        send_return(&mut stream, server_serial, call_serial, "aoo", |w| {
-                            w.write_array(4, |arr| {
-                                for p in &paths {
-                                    arr.write_str(p);
-                                }
-                            });
-                            w.write_str("/");
-                        });
-                    }
-                    (COLLECTION_IFACE, "CreateItem") => {
-                        let (attrs, secret_val) = parse_create_item(&body, endian);
-                        let mut guard = store.lock().unwrap();
-                        let item_path = if let Some(existing) =
-                            guard.iter_mut().find(|it| it.attrs == attrs)
-                        {
-                            existing.secret = secret_val;
-                            existing.path.clone()
-                        } else {
-                            let p = format!("/org/freedesktop/secrets/collection/login/{next_id}");
-                            next_id += 1;
-                            guard.push(FakeSecretItem {
-                                path: p.clone(),
-                                attrs,
-                                secret: secret_val,
-                            });
-                            p
-                        };
-                        send_return(&mut stream, server_serial, call_serial, "oo", |w| {
-                            w.write_str(&item_path);
-                            w.write_str("/");
-                        });
-                    }
-                    (SERVICE_IFACE, "SearchItems") => {
-                        let query = parse_dict_ss(&body, endian);
-                        let guard = store.lock().unwrap();
-                        let matched: Vec<String> = guard
-                            .iter()
-                            .filter(|it| {
-                                query
-                                    .iter()
-                                    .all(|(k, v)| it.attrs.get(k).map(String::as_str) == Some(v))
-                            })
-                            .map(|it| it.path.clone())
-                            .collect();
-                        send_return(&mut stream, server_serial, call_serial, "aoao", |w| {
-                            w.write_array(4, |arr| {
-                                for p in &matched {
-                                    arr.write_str(p);
-                                }
-                            });
-                            w.write_array(4, |_| {});
-                        });
-                    }
-                    (ITEM_IFACE, "GetSecret") => {
-                        let mut r = DbusReader::new(&body, endian);
-                        let sess = r.read_str().unwrap_or("/").to_string();
-                        let guard = store.lock().unwrap();
-                        let secret = guard
-                            .iter()
-                            .find(|it| it.path == path)
-                            .map(|it| it.secret.clone())
-                            .unwrap_or_default();
-                        send_return(&mut stream, server_serial, call_serial, "(oayays)", |w| {
-                            w.pad_to(8);
-                            w.write_str(&sess);
-                            w.write_byte_array(&[]);
-                            w.write_byte_array(&secret);
-                            w.write_str("text/plain");
-                        });
-                    }
-                    (ITEM_IFACE, "Delete") => {
-                        let mut guard = store.lock().unwrap();
-                        guard.retain(|it| it.path != path);
-                        send_return(&mut stream, server_serial, call_serial, "o", |w| {
-                            w.write_str("/");
-                        });
-                    }
-                    ("STOP", "STOP") => break,
-                    _ => break,
+                if !handle_fake_call(&mut stream, &store, &mut next_id, server_serial, call) {
+                    break;
                 }
                 server_serial += 1;
             }
         }
     })
+}
+
+fn handle_fake_sasl_handshake(stream: &mut UnixStream) -> bool {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut nul = [0u8; 1];
+    if stream.read_exact(&mut nul).is_err() || nul[0] != 0 {
+        return false;
+    }
+    let Ok(auth_line) = read_line_crlf(stream) else {
+        return false;
+    };
+    if !auth_line.starts_with("AUTH EXTERNAL") {
+        return false;
+    }
+    if auth_line == "AUTH EXTERNAL" {
+        let _ = stream.write_all(b"DATA\r\n");
+        let _ = read_line_crlf(stream);
+    }
+    if stream
+        .write_all(b"OK 0123456789abcdef0123456789abcdef\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    matches!(read_line_crlf(stream), Ok(line) if line == "BEGIN")
+}
+
+fn handle_fake_call(
+    stream: &mut UnixStream,
+    store: &Arc<Mutex<Vec<FakeSecretItem>>>,
+    next_id: &mut usize,
+    server_serial: u32,
+    call: ServerCall,
+) -> bool {
+    let call_serial = call.serial;
+    let path = call.path;
+    let body = call.body;
+    let endian = call.endian;
+    match (call.iface.as_str(), call.member.as_str()) {
+        ("org.freedesktop.DBus", "Hello") => {
+            send_return(stream, server_serial, call_serial, "s", |w| {
+                w.write_str(":1.42");
+            });
+        }
+        (SERVICE_IFACE, "OpenSession") => {
+            send_return(stream, server_serial, call_serial, "vo", |w| {
+                w.write_sig("s");
+                w.write_str("");
+                w.write_str("/org/freedesktop/secrets/session/s1");
+            });
+        }
+        (SESSION_IFACE, "Close") => {
+            send_return(stream, server_serial, call_serial, "", |_| {});
+            return false;
+        }
+        (SERVICE_IFACE, "ReadAlias") => {
+            send_return(stream, server_serial, call_serial, "o", |w| {
+                w.write_str("/org/freedesktop/secrets/collection/login");
+            });
+        }
+        (SERVICE_IFACE, "Unlock") => {
+            let mut r = DbusReader::new(&body, endian);
+            let paths = r.read_object_path_array().unwrap_or_default();
+            send_return(stream, server_serial, call_serial, "aoo", |w| {
+                w.write_array(4, |arr| {
+                    for p in &paths {
+                        arr.write_str(p);
+                    }
+                });
+                w.write_str("/");
+            });
+        }
+        (COLLECTION_IFACE, "CreateItem") => {
+            let (attrs, secret_val) = parse_create_item(&body, endian);
+            let mut guard = store.lock().unwrap();
+            let item_path = if let Some(existing) = guard.iter_mut().find(|it| it.attrs == attrs) {
+                existing.secret = secret_val;
+                existing.path.clone()
+            } else {
+                let p = format!("/org/freedesktop/secrets/collection/login/{}", *next_id);
+                *next_id += 1;
+                guard.push(FakeSecretItem {
+                    path: p.clone(),
+                    attrs,
+                    secret: secret_val,
+                });
+                p
+            };
+            send_return(stream, server_serial, call_serial, "oo", |w| {
+                w.write_str(&item_path);
+                w.write_str("/");
+            });
+        }
+        (SERVICE_IFACE, "SearchItems") => {
+            let query = parse_dict_ss(&body, endian);
+            let guard = store.lock().unwrap();
+            let matched: Vec<String> = guard
+                .iter()
+                .filter(|it| {
+                    query
+                        .iter()
+                        .all(|(k, v)| it.attrs.get(k).map(String::as_str) == Some(v))
+                })
+                .map(|it| it.path.clone())
+                .collect();
+            send_return(stream, server_serial, call_serial, "aoao", |w| {
+                w.write_array(4, |arr| {
+                    for p in &matched {
+                        arr.write_str(p);
+                    }
+                });
+                w.write_array(4, |_| {});
+            });
+        }
+        (ITEM_IFACE, "GetSecret") => {
+            let mut r = DbusReader::new(&body, endian);
+            let sess = r.read_str().unwrap_or("/").to_string();
+            let guard = store.lock().unwrap();
+            let secret = guard
+                .iter()
+                .find(|it| it.path == path)
+                .map(|it| it.secret.clone())
+                .unwrap_or_default();
+            send_return(stream, server_serial, call_serial, "(oayays)", |w| {
+                w.pad_to(8);
+                w.write_str(&sess);
+                w.write_byte_array(&[]);
+                w.write_byte_array(&secret);
+                w.write_str("text/plain");
+            });
+        }
+        (ITEM_IFACE, "Delete") => {
+            let mut guard = store.lock().unwrap();
+            guard.retain(|it| it.path != path);
+            send_return(stream, server_serial, call_serial, "o", |w| {
+                w.write_str("/");
+            });
+        }
+        ("STOP", "STOP") => return false,
+        _ => return false,
+    }
+    true
 }
 
 fn read_line_crlf(stream: &mut UnixStream) -> std::io::Result<String> {

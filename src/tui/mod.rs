@@ -20,3 +20,24 @@ pub use preview::{
 pub use progress::{
     BAR_EMPTY_CHAR, BAR_FILLED_CHAR, DONE_LABEL, PROGRESS_BAR_WIDTH, ProgressReporter,
 };
+
+#[cfg(test)]
+pub(crate) fn strip_ansi(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for ch in chars.by_ref() {
+                    if ch.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}

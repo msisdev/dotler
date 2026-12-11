@@ -300,38 +300,37 @@ pub struct GroupConfig {
 }
 
 impl RepoConfig {
-    pub fn parse(content: &str) -> Result<Self, ConfigError> {
+    fn parse_raw(content: &str) -> Result<Self, ConfigError> {
         let table: toml::Table =
             toml::from_str(content).map_err(|e| ConfigError::TomlSyntaxError(e.to_string()))?;
-        let repo = Self::from_toml_table(table)?;
+        Self::from_toml_table(table)
+    }
+
+    fn load_with_validation(path: &Path, require_vault: bool) -> Result<Self, ConfigError> {
+        if is_symlink(path) {
+            return Err(ConfigError::HardBlockedPath {
+                path: path.display().to_string(),
+                reason: "symbolic links are prohibited inside a dotler repository".to_string(),
+            });
+        }
+        let content = fs::read_to_string(path)?;
+        let repo = Self::parse_raw(&content)?;
+        repo.validate_inner(require_vault)?;
+        Ok(repo)
+    }
+
+    pub fn parse(content: &str) -> Result<Self, ConfigError> {
+        let repo = Self::parse_raw(content)?;
         repo.validate()?;
         Ok(repo)
     }
 
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        if is_symlink(path) {
-            return Err(ConfigError::HardBlockedPath {
-                path: path.display().to_string(),
-                reason: "symbolic links are prohibited inside a dotler repository".to_string(),
-            });
-        }
-        let content = fs::read_to_string(path)?;
-        Self::parse(&content)
+        Self::load_with_validation(path, true)
     }
 
     pub fn load_without_vault_check(path: &Path) -> Result<Self, ConfigError> {
-        if is_symlink(path) {
-            return Err(ConfigError::HardBlockedPath {
-                path: path.display().to_string(),
-                reason: "symbolic links are prohibited inside a dotler repository".to_string(),
-            });
-        }
-        let content = fs::read_to_string(path)?;
-        let table: toml::Table =
-            toml::from_str(&content).map_err(|e| ConfigError::TomlSyntaxError(e.to_string()))?;
-        let repo = Self::from_toml_table(table)?;
-        repo.validate_inner(false)?;
-        Ok(repo)
+        Self::load_with_validation(path, false)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use crate::crypto::keyring::{KEYRING_DEFAULT_USER, KEYRING_SERVICE_NAME, KeyringError};
 
 use self::client::{COLLECTION_IFACE, DbusClient};
-use self::wire::DbusReader;
+use self::wire::{DbusReader, DbusWriter};
 
 pub use self::client::{DBUS_IO_TIMEOUT, SECRET_SERVICE_DEST};
 
@@ -95,31 +95,7 @@ fn set_password_on_client(
             COLLECTION_IFACE,
             "CreateItem",
             "a{sv}(oayays)b",
-            |w| {
-                w.write_array(8, |props| {
-                    props.pad_to(8);
-                    props.write_str("org.freedesktop.Secret.Item.Label");
-                    props.write_sig("s");
-                    props.write_str(&item_label);
-
-                    props.pad_to(8);
-                    props.write_str("org.freedesktop.Secret.Item.Attributes");
-                    props.write_sig("a{ss}");
-                    props.write_dict_ss(&[
-                        ("xdg:schema", GENERIC_SCHEMA_VALUE),
-                        ("service", service),
-                        ("username", account),
-                    ]);
-                });
-
-                w.pad_to(8);
-                w.write_str(&session);
-                w.write_byte_array(&[]);
-                w.write_byte_array(secret.as_bytes());
-                w.write_str("text/plain");
-
-                w.write_bool(true);
-            },
+            |w| write_create_item_body(w, &item_label, service, account, &session, secret),
         )?;
 
         let mut r = DbusReader::new(&reply.body, reply.endian);
@@ -145,6 +121,39 @@ fn set_password_on_client(
 
     client.close_session(&session);
     result
+}
+
+fn write_create_item_body(
+    w: &mut DbusWriter,
+    item_label: &str,
+    service: &str,
+    account: &str,
+    session: &str,
+    secret: &str,
+) {
+    w.write_array(8, |props| {
+        props.pad_to(8);
+        props.write_str("org.freedesktop.Secret.Item.Label");
+        props.write_sig("s");
+        props.write_str(item_label);
+
+        props.pad_to(8);
+        props.write_str("org.freedesktop.Secret.Item.Attributes");
+        props.write_sig("a{ss}");
+        props.write_dict_ss(&[
+            ("xdg:schema", GENERIC_SCHEMA_VALUE),
+            ("service", service),
+            ("username", account),
+        ]);
+    });
+
+    w.pad_to(8);
+    w.write_str(session);
+    w.write_byte_array(&[]);
+    w.write_byte_array(secret.as_bytes());
+    w.write_str("text/plain");
+
+    w.write_bool(true);
 }
 
 pub fn delete_password(account: &str) -> Result<(), KeyringError> {

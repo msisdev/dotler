@@ -305,12 +305,35 @@ pub fn replace_executable_atomically(
     Ok(())
 }
 
-/// Executes the `dotler update` workflow.
-pub fn run_update(
-    args: &UpdateArgs,
-    is_interactive: bool,
-    json_mode: bool,
-) -> Result<UpdateReport, EngineError> {
+struct UpdateContext {
+    current_version: String,
+    exe_path: PathBuf,
+    install_method: InstallMethod,
+    repo: String,
+    base_url_override: Option<String>,
+    release_meta: ReleaseMetadata,
+    upgrade_cmd: Option<String>,
+}
+
+impl UpdateContext {
+    fn report(
+        &self,
+        status: &str,
+        check_only: bool,
+        upgrade_command: Option<String>,
+    ) -> UpdateReport {
+        UpdateReport {
+            status: status.to_string(),
+            check_only,
+            version: self.current_version.clone(),
+            target_version: Some(self.release_meta.version.clone()),
+            install_method: Some(self.install_method.as_str().to_string()),
+            upgrade_command,
+        }
+    }
+}
+
+fn resolve_update_context(args: &UpdateArgs) -> Result<UpdateContext, EngineError> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let os_info = OsInfo::detect();
 
@@ -330,23 +353,30 @@ pub fn run_update(
 
     let release_meta =
         resolve_target_release(args.version.as_deref(), base_url_override.as_deref(), &repo)?;
-    let target_version = release_meta.version;
     let upgrade_cmd = install_method
         .upgrade_command_for(release_meta.homebrew_core_available)
         .map(str::to_string);
 
-    let make_report = |status: &str, check_only: bool, cmd: Option<String>| UpdateReport {
-        status: status.to_string(),
-        check_only,
-        version: current_version.clone(),
-        target_version: Some(target_version.clone()),
-        install_method: Some(install_method.as_str().to_string()),
-        upgrade_command: cmd,
-    };
+    Ok(UpdateContext {
+        current_version,
+        exe_path,
+        install_method,
+        repo,
+        base_url_override,
+        release_meta,
+        upgrade_cmd,
+    })
+}
 
-    let is_same_version = current_version == target_version;
-    let needs_brew_core_migration = matches!(install_method, InstallMethod::HomebrewTap)
-        && release_meta.homebrew_core_available;
+fn check_update_preconditions(
+    ctx: &UpdateContext,
+    args: &UpdateArgs,
+    is_interactive: bool,
+    json_mode: bool,
+) -> Result<Option<UpdateReport>, EngineError> {
+    let is_same_version = ctx.current_version == ctx.release_meta.version;
+    let needs_brew_core_migration = matches!(ctx.install_method, InstallMethod::HomebrewTap)
+        && ctx.release_meta.homebrew_core_available;
 
     if args.check {
         let status = if is_same_version && !needs_brew_core_migration {
@@ -354,27 +384,34 @@ pub fn run_update(
         } else {
             "update_available"
         };
-        return Ok(make_report(status, true, upgrade_cmd));
+        return Ok(Some(ctx.report(status, true, ctx.upgrade_cmd.clone())));
     }
     if is_same_version && !needs_brew_core_migration && !args.force {
-        return Ok(make_report("up_to_date", false, upgrade_cmd));
+        return Ok(Some(ctx.report(
+            "up_to_date",
+            false,
+            ctx.upgrade_cmd.clone(),
+        )));
     }
-    if install_method.is_package_manager() && !args.force {
-        return Ok(make_report(
+    if ctx.install_method.is_package_manager() && !args.force {
+        return Ok(Some(ctx.report(
             "managed_by_package_manager",
             false,
-            upgrade_cmd,
-        ));
+            ctx.upgrade_cmd.clone(),
+        )));
     }
     if (is_interactive || ConfirmPrompt::has_mock_or_env_input()) && !args.yes && !json_mode {
         let mut stderr = std::io::stderr();
         let approved = confirm_proceed_to(&mut stderr, "update")
             .map_err(|e| EngineError::Io(std::io::Error::other(e.to_string())))?;
         if !approved {
-            return Ok(make_report("cancelled", false, None));
+            return Ok(Some(ctx.report("cancelled", false, None)));
         }
     }
+    Ok(None)
+}
 
+fn download_and_install_release(ctx: &UpdateContext) -> Result<(), EngineError> {
     let libc_env = std::env::var("DOTLER_LIBC").ok();
     let release_target = detect_release_target(
         std::env::consts::OS,
@@ -383,15 +420,15 @@ pub fn run_update(
     )?;
 
     let archive_bytes = fetch_release_asset(
-        base_url_override.as_deref(),
-        &repo,
-        &target_version,
+        ctx.base_url_override.as_deref(),
+        &ctx.repo,
+        &ctx.release_meta.version,
         &release_target.archive_name,
     )?;
     let checksum_bytes = fetch_release_asset(
-        base_url_override.as_deref(),
-        &repo,
-        &target_version,
+        ctx.base_url_override.as_deref(),
+        &ctx.repo,
+        &ctx.release_meta.version,
         &release_target.checksum_name,
     )?;
     let checksum_text = String::from_utf8(checksum_bytes)
@@ -404,9 +441,21 @@ pub fn run_update(
 
     let extracted_bin =
         extract_binary_from_archive(&archive_path, release_target.archive_ext, tmp_dir.path())?;
-    replace_executable_atomically(&extracted_bin, &exe_path)?;
+    replace_executable_atomically(&extracted_bin, &ctx.exe_path)
+}
 
-    Ok(make_report("updated", false, None))
+/// Executes the `dotler update` workflow.
+pub fn run_update(
+    args: &UpdateArgs,
+    is_interactive: bool,
+    json_mode: bool,
+) -> Result<UpdateReport, EngineError> {
+    let ctx = resolve_update_context(args)?;
+    if let Some(early_report) = check_update_preconditions(&ctx, args, is_interactive, json_mode)? {
+        return Ok(early_report);
+    }
+    download_and_install_release(&ctx)?;
+    Ok(ctx.report("updated", false, None))
 }
 
 #[cfg(test)]

@@ -137,21 +137,24 @@ fn clone_repo_inner_with_local_vault_target_rekeys_enc_and_updates_manifest() {
         .unwrap();
     let url = parse_url(&bare_url).unwrap();
     let mut obs = NoopObserver;
+    let req = CloneRequest {
+        url: &url,
+        selectors: &[],
+        branch: None,
+        target_dir: &clone_dest,
+        local_config_path: Some(&cfg_path),
+        remote_vault_key: None,
+        local_vault_key: None,
+        dry_run: false,
+    };
     let rep = clone_repo_inner(
-        &url,
-        &[],
-        None,
-        &clone_dest,
-        Some(&cfg_path),
-        None,
-        None,
+        &req,
         Some(LocalVaultRekeyTarget {
             config: &vcfg_local,
             use_keyring: true,
             is_interactive: false,
         }),
         &lock,
-        false,
         &mut obs,
     )
     .unwrap();

@@ -284,11 +284,6 @@ pub fn run_export(
     } else {
         0
     };
-    for p in &plans {
-        if p.status == FileSyncStatus::EncryptionMismatch {
-            return Err(encryption_mismatch_err(p));
-        }
-    }
 
     let mut report =
         sync_engine.export_files_with_observer(&plans, lock, force, dry_run, observer)?;

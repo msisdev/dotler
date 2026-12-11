@@ -12,8 +12,6 @@ use crate::crypto::vault::{
 use crate::crypto::{ExposeSecret, Secret, fill_random_bytes};
 
 pub use self::slot::{VAULT_SLOT_LEN, VaultSlot};
-#[allow(unused_imports)]
-pub(crate) use self::slot::{base64_decode, base64_encode};
 
 pub const CONTENT_ENC_SUFFIX: &str = ".dotler.enc";
 pub const FULL_ENC_SUFFIX: &str = ".dotler.fenc";
@@ -37,15 +35,14 @@ pub fn strip_content_enc_suffix(name: &str) -> Option<&str> {
     name.strip_suffix(CONTENT_ENC_SUFFIX)
 }
 
+fn is_valid_fenc_token_hex(stem: &str) -> bool {
+    stem.len() == FULL_ENC_TOKEN_HEX_LEN
+        && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub fn parse_fenc_filename_stem(name_or_stem: &str) -> Option<&str> {
     let stem = name_or_stem.strip_suffix(FULL_ENC_SUFFIX)?;
-    if stem.len() == FULL_ENC_TOKEN_HEX_LEN
-        && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        Some(stem)
-    } else {
-        None
-    }
+    is_valid_fenc_token_hex(stem).then_some(stem)
 }
 
 pub fn parse_legacy_fenc_filename_stem(name_or_stem: &str) -> Option<&str> {
@@ -53,13 +50,7 @@ pub fn parse_legacy_fenc_filename_stem(name_or_stem: &str) -> Option<&str> {
         return None;
     }
     let stem = name_or_stem.strip_suffix(LEGACY_FULL_ENC_SUFFIX)?;
-    if stem.len() == FULL_ENC_TOKEN_HEX_LEN
-        && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        Some(stem)
-    } else {
-        None
-    }
+    is_valid_fenc_token_hex(stem).then_some(stem)
 }
 
 pub fn is_legacy_dotler_archive_bytes(bytes: &[u8], expected_vid_hex: Option<&str>) -> bool {
@@ -245,40 +236,81 @@ impl VaultKey {
                 })?,
         );
 
-        if decrypted.len() < 5 {
-            return Err(VaultError::InvalidEncFormat(
-                "Decrypted full-encrypted envelope is truncated".to_string(),
-            ));
-        }
-        let path_len =
-            u32::from_be_bytes([decrypted[0], decrypted[1], decrypted[2], decrypted[3]]) as usize;
-        if path_len == 0 || path_len > FULL_ENC_MAX_PATH_BYTES || 4 + path_len > decrypted.len() {
-            return Err(VaultError::InvalidEncFormat(
-                "Invalid embedded path length in full-encrypted file".to_string(),
-            ));
-        }
-
-        let rel_path = std::str::from_utf8(&decrypted[4..4 + path_len])
-            .map_err(|_| {
-                VaultError::InvalidEncFormat(
-                    "Embedded relative path in full-encrypted file is not valid UTF-8".to_string(),
-                )
-            })?
-            .to_string();
-        if rel_path.contains('\0') {
-            return Err(VaultError::InvalidEncFormat(
-                "Embedded relative path contains NUL byte".to_string(),
-            ));
-        }
+        let (rel_path, content) = parse_full_enc_envelope(&decrypted)?;
         if self.derive_full_enc_token_bytes(&rel_path) != token_bytes {
             return Err(VaultError::DecryptionFailed(
                 "Full-encrypted filename token does not match embedded relative path".to_string(),
             ));
         }
 
-        let content = decrypted[4 + path_len..].to_vec();
         Ok((rel_path, Secret::new(content)))
     }
+}
+
+fn parse_full_enc_envelope(decrypted: &[u8]) -> Result<(String, Vec<u8>), VaultError> {
+    if decrypted.len() < 5 {
+        return Err(VaultError::InvalidEncFormat(
+            "Decrypted full-encrypted envelope is truncated".to_string(),
+        ));
+    }
+    let path_len =
+        u32::from_be_bytes([decrypted[0], decrypted[1], decrypted[2], decrypted[3]]) as usize;
+    if path_len == 0 || path_len > FULL_ENC_MAX_PATH_BYTES || 4 + path_len > decrypted.len() {
+        return Err(VaultError::InvalidEncFormat(
+            "Invalid embedded path length in full-encrypted file".to_string(),
+        ));
+    }
+
+    let rel_path = std::str::from_utf8(&decrypted[4..4 + path_len])
+        .map_err(|_| {
+            VaultError::InvalidEncFormat(
+                "Embedded relative path in full-encrypted file is not valid UTF-8".to_string(),
+            )
+        })?
+        .to_string();
+    if rel_path.contains('\0') {
+        return Err(VaultError::InvalidEncFormat(
+            "Embedded relative path contains NUL byte".to_string(),
+        ));
+    }
+
+    Ok((rel_path, decrypted[4 + path_len..].to_vec()))
+}
+
+fn serialize_enc_envelope(vault_id: &[u8; 8], nonce: &[u8; 24], ciphertext: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(8 + 24 + ciphertext.len());
+    bytes.extend_from_slice(vault_id);
+    bytes.extend_from_slice(nonce);
+    bytes.extend_from_slice(ciphertext);
+    bytes
+}
+
+struct ParsedEncEnvelope {
+    vault_id: [u8; 8],
+    nonce: [u8; 24],
+    ciphertext: Vec<u8>,
+}
+
+fn parse_enc_envelope(
+    slice: &[u8],
+    min_len: usize,
+    label: &str,
+) -> Result<ParsedEncEnvelope, VaultError> {
+    if slice.len() < min_len {
+        return Err(VaultError::InvalidEncFormat(format!(
+            "{label} is too short: {} bytes (minimum {min_len} bytes)",
+            slice.len(),
+        )));
+    }
+    let mut vault_id = [0u8; 8];
+    let mut nonce = [0u8; 24];
+    vault_id.copy_from_slice(&slice[0..8]);
+    nonce.copy_from_slice(&slice[8..32]);
+    Ok(ParsedEncEnvelope {
+        vault_id,
+        nonce,
+        ciphertext: slice[32..].to_vec(),
+    })
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -300,31 +332,15 @@ impl std::fmt::Debug for EncryptedFile {
 
 impl EncryptedFile {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(8 + 24 + self.ciphertext.len());
-        bytes.extend_from_slice(&self.vault_id);
-        bytes.extend_from_slice(&self.nonce);
-        bytes.extend_from_slice(&self.ciphertext);
-        bytes
+        serialize_enc_envelope(&self.vault_id, &self.nonce, &self.ciphertext)
     }
 
     pub fn from_bytes(slice: &[u8]) -> Result<Self, VaultError> {
-        if slice.len() < ENC_FILE_MIN_LEN {
-            return Err(VaultError::InvalidEncFormat(format!(
-                "Encrypted file is too short: {} bytes (minimum {} bytes)",
-                slice.len(),
-                ENC_FILE_MIN_LEN
-            )));
-        }
-        let mut vault_id = [0u8; 8];
-        let mut nonce = [0u8; 24];
-        vault_id.copy_from_slice(&slice[0..8]);
-        nonce.copy_from_slice(&slice[8..32]);
-        let ciphertext = slice[32..].to_vec();
-
+        let env = parse_enc_envelope(slice, ENC_FILE_MIN_LEN, "Encrypted file")?;
         Ok(Self {
-            vault_id,
-            nonce,
-            ciphertext,
+            vault_id: env.vault_id,
+            nonce: env.nonce,
+            ciphertext: env.ciphertext,
         })
     }
 }
@@ -348,31 +364,15 @@ impl std::fmt::Debug for FullEncryptedFile {
 
 impl FullEncryptedFile {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(8 + 24 + self.ciphertext.len());
-        bytes.extend_from_slice(&self.vault_id);
-        bytes.extend_from_slice(&self.nonce);
-        bytes.extend_from_slice(&self.ciphertext);
-        bytes
+        serialize_enc_envelope(&self.vault_id, &self.nonce, &self.ciphertext)
     }
 
     pub fn from_bytes(slice: &[u8]) -> Result<Self, VaultError> {
-        if slice.len() < FENC_FILE_MIN_LEN {
-            return Err(VaultError::InvalidEncFormat(format!(
-                "Full-encrypted file is too short: {} bytes (minimum {} bytes)",
-                slice.len(),
-                FENC_FILE_MIN_LEN
-            )));
-        }
-        let mut vault_id = [0u8; 8];
-        let mut nonce = [0u8; 24];
-        vault_id.copy_from_slice(&slice[0..8]);
-        nonce.copy_from_slice(&slice[8..32]);
-        let ciphertext = slice[32..].to_vec();
-
+        let env = parse_enc_envelope(slice, FENC_FILE_MIN_LEN, "Full-encrypted file")?;
         Ok(Self {
-            vault_id,
-            nonce,
-            ciphertext,
+            vault_id: env.vault_id,
+            nonce: env.nonce,
+            ciphertext: env.ciphertext,
         })
     }
 }

@@ -18,14 +18,7 @@ fn test_selection_rules_parsing_standard_syntax() {
     ];
     assert_eq!(rules.len(), expected.len());
     for (rule, (pat, mode, line_no)) in rules.iter().zip(expected) {
-        assert_eq!(
-            rule,
-            &SelectionRule {
-                pattern: pat.to_string(),
-                mode,
-                line_no
-            }
-        );
+        assert_eq!(rule, &SelectionRule::new(pat.to_string(), mode, line_no));
     }
 }
 

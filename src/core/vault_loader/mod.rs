@@ -2,6 +2,8 @@
 
 mod rekey;
 mod rotate;
+#[cfg(test)]
+mod rotate_tests;
 mod unlock;
 
 use std::collections::HashSet;
@@ -17,6 +19,7 @@ use crate::config::repo::{
 };
 use crate::crypto::keyring::OsKeyring;
 use crate::crypto::vault::VaultSlot;
+use crate::crypto::{ExposeSecret, SecretString};
 use crate::engine::EngineError;
 
 pub use rekey::{apply_rekey_writes, plan_repo_rekey_writes, rotate_vault_key};
@@ -25,14 +28,6 @@ pub use unlock::{
     read_new_passphrase, resolve_old_passphrase_for_vaults, unlock_vault_if_needed,
     unlock_vault_if_needed_with_prompt,
 };
-
-/// Policy governing whether a command requires unlocking the repository vault.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VaultUnlockPolicy {
-    Optional,
-    RequiredIfEncrypted,
-    RequiredAlways,
-}
 
 /// Per-repository vault and keyring status entry returned by `vault ls` and `dotler_vault_ls`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +207,65 @@ pub fn has_encrypted_repo_files(repo_path: &Path, repo_cfg: &RepoConfig) -> bool
     has_encrypted_repo_files_for_groups(repo_path, repo_cfg, &[])
 }
 
+fn inspect_repo_vault_status(
+    label: String,
+    repo_path: &Path,
+    use_keyring: bool,
+    default_secret: Option<&SecretString>,
+) -> VaultRepoStatusEntry {
+    let manifest_path = repo_path.join("dotler.toml");
+    let path_str = repo_path.display().to_string();
+    let empty_entry = |status: &str| VaultRepoStatusEntry {
+        label: label.clone(),
+        path: path_str.clone(),
+        vault_id: None,
+        vault_hint: None,
+        keyring_status: status.to_string(),
+    };
+
+    if !manifest_path.is_file() {
+        return empty_entry("missing_repo");
+    }
+    let Ok(repo_cfg) = RepoConfig::load_without_vault_check(&manifest_path) else {
+        return empty_entry("missing_repo");
+    };
+    let Some(vcfg) = repo_cfg.vault else {
+        return empty_entry("no_vault");
+    };
+
+    let status = if !use_keyring {
+        "disabled"
+    } else {
+        let slot = VaultSlot::from_base64(&vcfg.password_slot).ok();
+        let vault_sec = OsKeyring::get_for_vault(&vcfg.vault_id).ok().flatten();
+        if let Some(ref sec) = vault_sec
+            && slot
+                .as_ref()
+                .is_some_and(|s| s.unwrap(sec, Some(&vcfg.vault_id)).is_ok())
+        {
+            "vault_slot"
+        } else if let Some(dsec) = default_secret
+            && slot
+                .as_ref()
+                .is_some_and(|s| s.unwrap(dsec, Some(&vcfg.vault_id)).is_ok())
+        {
+            "default_fallback"
+        } else if vault_sec.is_some() {
+            "mismatch"
+        } else {
+            "locked"
+        }
+    };
+
+    VaultRepoStatusEntry {
+        label,
+        path: path_str,
+        vault_id: Some(vcfg.vault_id),
+        vault_hint: vcfg.vault_hint,
+        keyring_status: status.to_string(),
+    }
+}
+
 /// Collects read-only vault and OS keyring status across registered repositories and the
 /// repository discovered from `cwd_override` (or the current working directory).
 pub fn collect_vault_ls_report(
@@ -219,85 +273,41 @@ pub fn collect_vault_ls_report(
     cwd_override: Option<&Path>,
 ) -> VaultLsReport {
     let candidates = local_cfg.candidate_repos_from_dir(cwd_override);
-
     let default_secret = if local_cfg.use_keyring {
         OsKeyring::get().ok().flatten()
     } else {
         None
     };
 
-    let mut entries = Vec::with_capacity(candidates.len());
-    for (label, repo_path) in candidates {
-        let manifest_path = repo_path.join("dotler.toml");
-        let path_str = repo_path.display().to_string();
-        if !manifest_path.is_file() {
-            entries.push(VaultRepoStatusEntry {
+    let repos = candidates
+        .into_iter()
+        .map(|(label, repo_path)| {
+            inspect_repo_vault_status(
                 label,
-                path: path_str,
-                vault_id: None,
-                vault_hint: None,
-                keyring_status: "missing_repo".to_string(),
-            });
-            continue;
-        }
-        let Ok(repo_cfg) = RepoConfig::load_without_vault_check(&manifest_path) else {
-            entries.push(VaultRepoStatusEntry {
-                label,
-                path: path_str,
-                vault_id: None,
-                vault_hint: None,
-                keyring_status: "missing_repo".to_string(),
-            });
-            continue;
-        };
-        let Some(vcfg) = repo_cfg.vault else {
-            entries.push(VaultRepoStatusEntry {
-                label,
-                path: path_str,
-                vault_id: None,
-                vault_hint: None,
-                keyring_status: "no_vault".to_string(),
-            });
-            continue;
-        };
-
-        let status = if !local_cfg.use_keyring {
-            "disabled".to_string()
-        } else {
-            let slot = VaultSlot::from_base64(&vcfg.password_slot).ok();
-            let vault_sec = OsKeyring::get_for_vault(&vcfg.vault_id).ok().flatten();
-            if let Some(ref sec) = vault_sec
-                && slot
-                    .as_ref()
-                    .is_some_and(|s| s.unwrap(sec, Some(&vcfg.vault_id)).is_ok())
-            {
-                "vault_slot".to_string()
-            } else if let Some(ref dsec) = default_secret
-                && slot
-                    .as_ref()
-                    .is_some_and(|s| s.unwrap(dsec, Some(&vcfg.vault_id)).is_ok())
-            {
-                "default_fallback".to_string()
-            } else if vault_sec.is_some() {
-                "mismatch".to_string()
-            } else {
-                "locked".to_string()
-            }
-        };
-
-        entries.push(VaultRepoStatusEntry {
-            label,
-            path: path_str,
-            vault_id: Some(vcfg.vault_id),
-            vault_hint: vcfg.vault_hint,
-            keyring_status: status,
-        });
-    }
+                &repo_path,
+                local_cfg.use_keyring,
+                default_secret.as_ref(),
+            )
+        })
+        .collect();
 
     VaultLsReport {
         use_keyring: local_cfg.use_keyring,
         default_slot_set: default_secret.is_some(),
-        repos: entries,
+        repos,
+    }
+}
+
+pub(super) fn should_update_default_keyring_slot(
+    old_pass: &SecretString,
+    new_pass: &SecretString,
+) -> bool {
+    match OsKeyring::get().ok().flatten() {
+        None => true,
+        Some(ref sec) => {
+            sec.expose_secret() == old_pass.expose_secret()
+                || sec.expose_secret() == new_pass.expose_secret()
+        }
     }
 }
 
@@ -305,6 +315,7 @@ fn canonical_or_raw(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+#[derive(Clone)]
 pub(super) struct VaultIdTargetRepo {
     pub(super) label: String,
     pub(super) repo_path: PathBuf,
@@ -313,64 +324,58 @@ pub(super) struct VaultIdTargetRepo {
     pub(super) vault_cfg: VaultConfig,
 }
 
-pub(super) fn collect_repos_sharing_vault_id(
+fn load_active_vault_target(
     local_cfg: &LocalConfig,
     requested_label: Option<&str>,
-) -> Result<(VaultIdTargetRepo, Vec<VaultIdTargetRepo>, Vec<String>, bool), EngineError> {
-    let (active_label, active_path) = resolve_repo_path_with_cwd(local_cfg, requested_label)?;
-    let active_manifest = active_path.join("dotler.toml");
-    if !active_manifest.is_file() {
+) -> Result<VaultIdTargetRepo, EngineError> {
+    let (label, repo_path) = resolve_repo_path_with_cwd(local_cfg, requested_label)?;
+    let manifest_path = repo_path.join("dotler.toml");
+    if !manifest_path.is_file() {
         return Err(EngineError::Config(
-            crate::config::ConfigError::RepoPathNotFound(active_path.display().to_string()),
+            crate::config::ConfigError::RepoPathNotFound(repo_path.display().to_string()),
         ));
     }
-    let active_repo_cfg = RepoConfig::load(&active_manifest)?;
-    let active_vault_cfg =
-        active_repo_cfg
-            .vault
-            .clone()
-            .ok_or_else(|| EngineError::VaultLocked {
-                reason: "Vault is not configured".to_string(),
-            })?;
-    let target_vid = active_vault_cfg.vault_id.clone();
-    let active_canon = canonical_or_raw(&active_path);
+    let repo_cfg = RepoConfig::load(&manifest_path)?;
+    let vault_cfg = repo_cfg
+        .vault
+        .clone()
+        .ok_or_else(|| EngineError::VaultLocked {
+            reason: "Vault is not configured".to_string(),
+        })?;
+    Ok(VaultIdTargetRepo {
+        label,
+        repo_path,
+        manifest_path,
+        repo_cfg,
+        vault_cfg,
+    })
+}
 
-    let active_target = VaultIdTargetRepo {
-        label: active_label.clone(),
-        repo_path: active_path.clone(),
-        manifest_path: active_manifest.clone(),
-        repo_cfg: active_repo_cfg.clone(),
-        vault_cfg: active_vault_cfg.clone(),
-    };
-
-    if requested_label.is_some() {
-        let mut other_uses_vid = false;
-        for (_label, cand_path) in local_cfg.candidate_repos_with_cwd() {
-            if canonical_or_raw(&cand_path) == active_canon {
-                continue;
-            }
-            let manifest = cand_path.join("dotler.toml");
-            if let Ok(cfg) = RepoConfig::load_without_vault_check(&manifest)
-                && cfg.vault.as_ref().is_some_and(|v| v.vault_id == target_vid)
-            {
-                other_uses_vid = true;
-                break;
-            }
+fn other_repo_uses_vault_id(
+    local_cfg: &LocalConfig,
+    active_canon: &Path,
+    target_vid: &str,
+) -> bool {
+    for (_label, cand_path) in local_cfg.candidate_repos_with_cwd() {
+        if canonical_or_raw(&cand_path) == active_canon {
+            continue;
         }
-        return Ok((
-            VaultIdTargetRepo {
-                label: active_label,
-                repo_path: active_path,
-                manifest_path: active_manifest,
-                repo_cfg: active_repo_cfg,
-                vault_cfg: active_vault_cfg,
-            },
-            vec![active_target],
-            Vec::new(),
-            other_uses_vid,
-        ));
+        let manifest = cand_path.join("dotler.toml");
+        if let Ok(cfg) = RepoConfig::load_without_vault_check(&manifest)
+            && cfg.vault.as_ref().is_some_and(|v| v.vault_id == target_vid)
+        {
+            return true;
+        }
     }
+    false
+}
 
+fn scan_candidate_repos_for_vault_id(
+    local_cfg: &LocalConfig,
+    active: &VaultIdTargetRepo,
+    active_canon: &Path,
+) -> (Vec<VaultIdTargetRepo>, Vec<String>) {
+    let target_vid = &active.vault_cfg.vault_id;
     let mut targets = Vec::new();
     let mut skipped_repos = Vec::new();
     let mut seen_paths = HashSet::new();
@@ -390,36 +395,49 @@ pub(super) fn collect_repos_sharing_vault_id(
             continue;
         };
         match cfg.vault.clone() {
-            Some(vcfg) if vcfg.vault_id == target_vid => {
-                targets.push(VaultIdTargetRepo {
-                    label,
-                    repo_path: cand_path,
-                    manifest_path: manifest,
-                    repo_cfg: cfg,
-                    vault_cfg: vcfg,
-                });
-            }
+            Some(vcfg) if vcfg.vault_id == *target_vid => targets.push(VaultIdTargetRepo {
+                label,
+                repo_path: cand_path,
+                manifest_path: manifest,
+                repo_cfg: cfg,
+                vault_cfg: vcfg,
+            }),
             _ => skipped_repos.push(label),
         }
     }
 
-    if !seen_paths.contains(&active_canon) {
-        targets.push(VaultIdTargetRepo {
-            label: active_label,
-            repo_path: active_path,
-            manifest_path: active_manifest,
-            repo_cfg: active_repo_cfg,
-            vault_cfg: active_vault_cfg,
-        });
+    if !seen_paths.contains(active_canon) {
+        targets.push(active.clone());
+    }
+    skipped_repos.sort();
+    (targets, skipped_repos)
+}
+
+pub(super) fn collect_repos_sharing_vault_id(
+    local_cfg: &LocalConfig,
+    requested_label: Option<&str>,
+) -> Result<(VaultIdTargetRepo, Vec<VaultIdTargetRepo>, Vec<String>, bool), EngineError> {
+    let active = load_active_vault_target(local_cfg, requested_label)?;
+    let active_canon = canonical_or_raw(&active.repo_path);
+
+    if requested_label.is_some() {
+        let other_uses_vid =
+            other_repo_uses_vault_id(local_cfg, &active_canon, &active.vault_cfg.vault_id);
+        let targets = vec![active.clone()];
+        return Ok((active, targets, Vec::new(), other_uses_vid));
     }
 
-    skipped_repos.sort();
-    Ok((active_target, targets, skipped_repos, false))
+    let (targets, skipped_repos) =
+        scan_candidate_repos_for_vault_id(local_cfg, &active, &active_canon);
+    Ok((active, targets, skipped_repos, false))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::state::write_file_safe;
+    use crate::crypto::keyring::PASSPHRASE_ENV_VAR;
+    use crate::crypto::vault::init_vault;
 
     #[test]
     fn plain_only_repo_skips_vault_unlock() {
@@ -427,5 +445,99 @@ mod tests {
         assert!(!has_encrypted_rules(&repo_cfg));
         let res = unlock_vault_if_needed(&repo_cfg, false, false, false).unwrap();
         assert!(res.is_none());
+    }
+
+    #[test]
+    fn test_rotate_commands_respect_use_keyring_false_and_fail_fast_on_wrong_old_pass() {
+        let _guard = crate::crypto::keyring::MockKeyringGuard::new();
+        unsafe {
+            std::env::remove_var(PASSPHRASE_ENV_VAR);
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(repo.join("sec")).unwrap();
+
+        let pass_v1 = SecretString::new("kr-off-pass-111".to_string());
+        let (vcfg, vkey, _) = init_vault(&pass_v1).unwrap();
+        write_file_safe(
+            &repo.join("sec/item.dotler.enc"),
+            &vkey.encrypt_file(b"secret-body").unwrap().to_bytes(),
+        )
+        .unwrap();
+        write_file_safe(
+            &repo.join("dotler.toml"),
+            format!(
+                "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"* enc\"\n",
+                vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+
+        let mut local_cfg = LocalConfig {
+            default_repo: Some("main".to_string()),
+            use_keyring: false,
+            ..Default::default()
+        };
+        local_cfg
+            .repos
+            .insert("main".to_string(), repo.to_string_lossy().to_string());
+
+        // Populate OS keyring with pass_v1; use_keyring=false must ignore and never modify it
+        OsKeyring::set(&pass_v1).unwrap();
+        OsKeyring::set_for_vault(&vcfg.vault_id, &pass_v1).unwrap();
+
+        // Non-interactive unlock_vault_if_needed gives use_keyring=false hint (not `dotler vault init`)
+        let repo_cfg = RepoConfig::load(&repo.join("dotler.toml")).unwrap();
+        let locked_err = unlock_vault_if_needed(&repo_cfg, false, false, true).unwrap_err();
+        assert!(locked_err.hint().contains("use_keyring = false"));
+        assert!(!locked_err.hint().contains("dotler vault init"));
+
+        // Interactive wrong old passphrase fails immediately before prompting for new passphrase
+        OsKeyring::push_mock_prompt_reply("wrong-pass");
+        OsKeyring::push_mock_prompt_reply("should-not-be-consumed");
+        assert!(rotate_vault_passphrases(&local_cfg, Some("main"), false, None, true).is_err());
+        assert_eq!(
+            OsKeyring::take_mock_prompt_reply().as_deref(),
+            Some("should-not-be-consumed")
+        );
+
+        // 1. rotate password interactively with use_keyring=false -> keyring_updated=false
+        OsKeyring::push_mock_prompt_reply("kr-off-pass-111");
+        OsKeyring::push_mock_prompt_reply("kr-off-pass-222");
+        let pw_report =
+            rotate_vault_passphrases(&local_cfg, Some("main"), false, None, true).unwrap();
+        assert!(!pw_report.keyring_updated);
+        assert_eq!(
+            OsKeyring::get_for_vault(&vcfg.vault_id)
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "kr-off-pass-111"
+        );
+
+        // 2. rotate recovery interactively with use_keyring=false
+        OsKeyring::push_mock_prompt_reply("kr-off-pass-222");
+        let rec_report = rotate_vault_recovery(&local_cfg, Some("main"), false, true).unwrap();
+        assert_eq!(rec_report.status, "recovery_rotated");
+
+        // 3. rotate key interactively with use_keyring=false -> keyring_updated=false & old slot untouched
+        OsKeyring::push_mock_prompt_reply("kr-off-pass-222");
+        OsKeyring::push_mock_prompt_reply("kr-off-pass-333");
+        let key_report = rotate_vault_key(&local_cfg, Some("main"), false, None, true).unwrap();
+        assert!(!key_report.keyring_updated);
+        assert_eq!(key_report.rekeyed_files, 1);
+        assert!(
+            OsKeyring::get_for_vault(&key_report.vault_id)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            OsKeyring::get_for_vault(&vcfg.vault_id)
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "kr-off-pass-111"
+        );
     }
 }

@@ -1,5 +1,8 @@
 //! Shallow Git clone transport and bounded HTTP payload fetching.
 
+#[cfg(test)]
+mod tests;
+
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -9,25 +12,54 @@ use std::time::Duration;
 use crate::config::repo::is_symlink;
 use crate::engine::EngineError;
 
-/// RAII temporary directory deleted on drop.
-pub(crate) struct TempDirGuard(PathBuf);
+/// RAII temporary directory deleted on drop unless explicitly defused.
+pub(crate) struct TempDirGuard {
+    path: PathBuf,
+    active: bool,
+}
 
 impl TempDirGuard {
+    /// Creates a new temporary directory under the system temp dir with restricted permissions.
     pub(crate) fn new() -> Result<Self, std::io::Error> {
+        Self::in_parent(&std::env::temp_dir(), ".dotler-tmp-")
+    }
+
+    /// Creates a new temporary directory under `parent` using `prefix` with restricted permissions.
+    pub(crate) fn in_parent(parent: &Path, prefix: &str) -> Result<Self, std::io::Error> {
+        fs::create_dir_all(parent)?;
         let rand_id: u64 = crate::crypto::random_u64();
-        let path = std::env::temp_dir().join(format!(".dotler-tmp-{rand_id:016x}"));
-        fs::create_dir_all(&path)?;
-        Ok(Self(path))
+        let path = parent.join(format!("{prefix}{rand_id:016x}"));
+        create_private_dir(&path)?;
+        Ok(Self { path, active: true })
     }
 
     pub(crate) fn path(&self) -> &Path {
-        &self.0
+        &self.path
+    }
+
+    /// Disarms automatic removal on drop (for example, after an atomic rename succeeds).
+    pub(crate) fn defuse(&mut self) {
+        self.active = false;
     }
 }
 
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if self.active && self.path.exists() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn create_private_dir(path: &Path) -> Result<(), std::io::Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(path)
     }
 }
 
@@ -387,97 +419,10 @@ impl GitRunner {
         };
 
         if let Some(local_path) = local_candidate {
-            if !local_path.exists() {
-                return Err(git_err(
-                    "clone",
-                    format!(
-                        "Local git repository '{}' does not exist",
-                        local_path.display()
-                    ),
-                ));
-            }
-            let src_repo = gix::open(local_path).map_err(|e| {
-                git_err(
-                    "clone",
-                    format!(
-                        "Failed to open git repository '{}': {e}",
-                        local_path.display()
-                    ),
-                )
-            })?;
-            let commit_id = if let Some(b) = branch {
-                let ref_name = format!("refs/heads/{b}");
-                let mut r = src_repo
-                    .find_reference(&ref_name)
-                    .or_else(|_| src_repo.find_reference(b))
-                    .map_err(|e| git_err("clone", format!("Branch '{b}' not found: {e}")))?;
-                r.peel_to_id()
-                    .map_err(|e| git_err("clone", format!("Failed to peel branch '{b}': {e}")))?
-                    .detach()
-            } else {
-                src_repo
-                    .head_id()
-                    .map_err(|e| git_err("clone", format!("Failed to resolve HEAD: {e}")))?
-                    .detach()
-            };
-            let tree_id = peel_commit_tree_id(&src_repo, commit_id, "local")?;
-            fs::create_dir_all(dest)?;
-            let _ = gix::init(dest);
-            return materialize_tree_to_dir(&src_repo, tree_id, dest);
+            return clone_shallow_local(local_path, branch, dest);
         }
 
-        fs::create_dir_all(dest)?;
-        let repo = gix::init(dest).map_err(|e| {
-            git_err(
-                "clone",
-                format!("Failed to initialize staging repository: {e}"),
-            )
-        })?;
-
-        let refspec = match branch {
-            Some(b) => format!("+refs/heads/{b}:refs/remotes/origin/{b}"),
-            None => "+HEAD:refs/remotes/origin/HEAD".to_string(),
-        };
-        let remote = repo
-            .remote_at(url)
-            .map_err(|e| git_err("clone", format!("Invalid remote URL '{url}': {e}")))?
-            .with_fetch_tags(gix::remote::fetch::Tags::None)
-            .with_refspecs(Some(refspec.as_str()), gix::remote::Direction::Fetch)
-            .map_err(|e| git_err("clone", format!("Invalid refspec '{refspec}': {e}")))?;
-
-        let (sanitized_url, version) = remote
-            .sanitized_url_and_version(gix::remote::Direction::Fetch)
-            .map_err(|e| {
-                git_err(
-                    "clone",
-                    format!("Failed to prepare remote URL '{url}': {e}"),
-                )
-            })?;
-
-        let transport = gix_transport::client::blocking_io::http::connect_http(
-            UreqGitHttp::default(),
-            sanitized_url,
-            version,
-            false,
-        );
-        let connection = remote.to_connection_with_transport(transport);
-        let should_interrupt = AtomicBool::new(false);
-        let depth = std::num::NonZeroU32::new(1).expect("non-zero");
-        let outcome = connection
-            .prepare_fetch(&mut gix::progress::Discard, Default::default())
-            .map_err(|e| git_err("clone", format!("Failed to connect to '{url}': {e}")))?
-            .with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(depth))
-            .receive(&mut gix::progress::Discard, &should_interrupt)
-            .map_err(|e| git_err("clone", format!("Failed to fetch pack from '{url}': {e}")))?;
-
-        let commit_id = outcome
-            .ref_map
-            .mappings
-            .iter()
-            .find_map(|m| m.remote.as_id().map(|id| id.to_owned()))
-            .ok_or_else(|| git_err("clone", format!("No commit found on remote '{url}'")))?;
-        let tree_id = peel_commit_tree_id(&repo, commit_id, "fetched")?;
-        materialize_tree_to_dir(&repo, tree_id, dest)
+        clone_shallow_remote(url, branch, dest)
     }
 
     pub fn fetch_file_shallow(
@@ -507,77 +452,101 @@ impl GitRunner {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_ureq_git_http_get_and_post_headers_do_not_deadlock() {
-        use gix_transport::client::blocking_io::http::{Http, PostBodyDataKind};
-        use std::io::BufRead;
-        use std::net::TcpListener;
-
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let server = std::thread::spawn(move || {
-            for _ in 0..2 {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 1024];
-                let _ = stream.read(&mut buf);
-                let response = concat!(
-                    "HTTP/1.1 200 OK\r\n",
-                    "Content-Type: application/x-git-upload-pack-advertisement\r\n",
-                    "Cache-Control: no-cache\r\n",
-                    "X-Custom-Header: value\r\n",
-                    "Content-Length: 4\r\n",
-                    "Connection: close\r\n",
-                    "\r\n",
-                    "0000"
-                );
-                stream.write_all(response.as_bytes()).unwrap();
-                stream.flush().unwrap();
-            }
-        });
-
-        let base_url = format!("http://{addr}/repo.git");
-        let get_url = format!("{base_url}/info/refs?service=git-upload-pack");
-        let post_url = format!("{base_url}/git-upload-pack");
-
-        let mut http = UreqGitHttp::default();
-        let mut get_res = http
-            .get(&get_url, &base_url, ["User-Agent: dotler-test"])
-            .unwrap();
-        let get_headers: Vec<String> = get_res.headers.lines().map(|l| l.unwrap()).collect();
-        assert!(
-            get_headers
-                .iter()
-                .any(|h| h.contains("application/x-git-upload-pack-advertisement"))
-        );
-        let mut get_body = String::new();
-        get_res.body.read_to_string(&mut get_body).unwrap();
-        assert_eq!(get_body, "0000");
-
-        let mut post_res = http
-            .post(
-                &post_url,
-                &base_url,
-                ["Content-Type: application/x-git-upload-pack-request"],
-                PostBodyDataKind::BoundedAndFitsIntoMemory,
-            )
-            .unwrap();
-        post_res.post_body.write_all(b"0000").unwrap();
-        drop(post_res.post_body);
-        let post_headers: Vec<String> = post_res.headers.lines().map(|l| l.unwrap()).collect();
-        assert!(
-            post_headers
-                .iter()
-                .any(|h| h.contains("application/x-git-upload-pack-advertisement"))
-        );
-        let mut post_body = String::new();
-        post_res.body.read_to_string(&mut post_body).unwrap();
-        assert_eq!(post_body, "0000");
-
-        server.join().unwrap();
+fn clone_shallow_local(
+    local_path: &Path,
+    branch: Option<&str>,
+    dest: &Path,
+) -> Result<(), EngineError> {
+    if !local_path.exists() {
+        return Err(git_err(
+            "clone",
+            format!(
+                "Local git repository '{}' does not exist",
+                local_path.display()
+            ),
+        ));
     }
+    let src_repo = gix::open(local_path).map_err(|e| {
+        git_err(
+            "clone",
+            format!(
+                "Failed to open git repository '{}': {e}",
+                local_path.display()
+            ),
+        )
+    })?;
+    let commit_id = if let Some(b) = branch {
+        let ref_name = format!("refs/heads/{b}");
+        let mut r = src_repo
+            .find_reference(&ref_name)
+            .or_else(|_| src_repo.find_reference(b))
+            .map_err(|e| git_err("clone", format!("Branch '{b}' not found: {e}")))?;
+        r.peel_to_id()
+            .map_err(|e| git_err("clone", format!("Failed to peel branch '{b}': {e}")))?
+            .detach()
+    } else {
+        src_repo
+            .head_id()
+            .map_err(|e| git_err("clone", format!("Failed to resolve HEAD: {e}")))?
+            .detach()
+    };
+    let tree_id = peel_commit_tree_id(&src_repo, commit_id, "local")?;
+    fs::create_dir_all(dest)?;
+    let _ = gix::init(dest);
+    materialize_tree_to_dir(&src_repo, tree_id, dest)
+}
+
+fn clone_shallow_remote(url: &str, branch: Option<&str>, dest: &Path) -> Result<(), EngineError> {
+    fs::create_dir_all(dest)?;
+    let repo = gix::init(dest).map_err(|e| {
+        git_err(
+            "clone",
+            format!("Failed to initialize staging repository: {e}"),
+        )
+    })?;
+
+    let refspec = match branch {
+        Some(b) => format!("+refs/heads/{b}:refs/remotes/origin/{b}"),
+        None => "+HEAD:refs/remotes/origin/HEAD".to_string(),
+    };
+    let remote = repo
+        .remote_at(url)
+        .map_err(|e| git_err("clone", format!("Invalid remote URL '{url}': {e}")))?
+        .with_fetch_tags(gix::remote::fetch::Tags::None)
+        .with_refspecs(Some(refspec.as_str()), gix::remote::Direction::Fetch)
+        .map_err(|e| git_err("clone", format!("Invalid refspec '{refspec}': {e}")))?;
+
+    let (sanitized_url, version) = remote
+        .sanitized_url_and_version(gix::remote::Direction::Fetch)
+        .map_err(|e| {
+            git_err(
+                "clone",
+                format!("Failed to prepare remote URL '{url}': {e}"),
+            )
+        })?;
+
+    let transport = gix_transport::client::blocking_io::http::connect_http(
+        UreqGitHttp::default(),
+        sanitized_url,
+        version,
+        false,
+    );
+    let connection = remote.to_connection_with_transport(transport);
+    let should_interrupt = AtomicBool::new(false);
+    let depth = std::num::NonZeroU32::new(1).expect("non-zero");
+    let outcome = connection
+        .prepare_fetch(&mut gix::progress::Discard, Default::default())
+        .map_err(|e| git_err("clone", format!("Failed to connect to '{url}': {e}")))?
+        .with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(depth))
+        .receive(&mut gix::progress::Discard, &should_interrupt)
+        .map_err(|e| git_err("clone", format!("Failed to fetch pack from '{url}': {e}")))?;
+
+    let commit_id = outcome
+        .ref_map
+        .mappings
+        .iter()
+        .find_map(|m| m.remote.as_id().map(|id| id.to_owned()))
+        .ok_or_else(|| git_err("clone", format!("No commit found on remote '{url}'")))?;
+    let tree_id = peel_commit_tree_id(&repo, commit_id, "fetched")?;
+    materialize_tree_to_dir(&repo, tree_id, dest)
 }

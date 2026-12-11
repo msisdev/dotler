@@ -284,6 +284,110 @@ fn check_wildcard_target_overlap(
     Ok(())
 }
 
+fn build_active_group<'a>(
+    group_name: &'a str,
+    group: &GroupConfig,
+    normalized_base: String,
+    delegated_subpaths: Vec<String>,
+) -> Result<ActiveGroup<'a>, ConfigError> {
+    let rules = parse_selection_rules(&group.files)?;
+    let mut concrete_files = Vec::new();
+    let mut wildcard_rules = Vec::new();
+    let has_no_rules = rules.is_empty();
+
+    if has_no_rules {
+        concrete_files.push(normalized_base.clone());
+    } else {
+        for rule in &rules {
+            let raw_pattern = clean_rule_pattern(rule);
+            let is_dir_slash = raw_pattern.ends_with('/');
+            let clean_pattern = raw_pattern.trim_end_matches('/');
+            if clean_pattern.is_empty() {
+                continue;
+            }
+            if clean_pattern.contains('*')
+                || clean_pattern.contains('?')
+                || clean_pattern.contains('[')
+            {
+                if rule.mode != SelectionMode::Exclude {
+                    wildcard_rules.push(rule.clone());
+                }
+            } else if is_dir_slash {
+                let probe = format!("{clean_pattern}/*");
+                if rule.mode != SelectionMode::Exclude
+                    && !is_delegated_to_subgroup(&probe, &delegated_subpaths)
+                    && is_included(&rules, &probe)
+                {
+                    wildcard_rules.push(SelectionRule::new(probe, rule.mode, rule.line_no));
+                }
+            } else if !is_delegated_to_subgroup(clean_pattern, &delegated_subpaths)
+                && is_included(&rules, clean_pattern)
+            {
+                let target_file = join_base_and_pattern(&normalized_base, clean_pattern);
+                if !concrete_files.contains(&target_file) {
+                    concrete_files.push(target_file);
+                }
+            }
+        }
+    }
+
+    Ok(ActiveGroup {
+        name: group_name,
+        base: normalized_base,
+        rules,
+        delegated_subpaths,
+        concrete_files,
+        wildcard_rules,
+        has_no_rules,
+    })
+}
+
+fn check_wildcard_pair_collisions(
+    g1: &ActiveGroup<'_>,
+    g2: &ActiveGroup<'_>,
+) -> Result<(), ConfigError> {
+    for w1 in &g1.wildcard_rules {
+        let p1 = clean_rule_pattern(w1);
+        if !is_effectively_included(g1, p1) {
+            continue;
+        }
+        let target1 = join_base_and_pattern(&g1.base, p1);
+        for w2 in &g2.wildcard_rules {
+            let p2 = clean_rule_pattern(w2);
+            if !is_effectively_included(g2, p2) {
+                continue;
+            }
+            let target2 = join_base_and_pattern(&g2.base, p2);
+            if target1 == target2 {
+                return Err(collision(target1, g1.name, g2.name));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_group_pair_collisions(
+    g1: &ActiveGroup<'_>,
+    g2: &ActiveGroup<'_>,
+) -> Result<(), ConfigError> {
+    if g1.has_no_rules && g2.has_no_rules && g1.base == g2.base {
+        return Err(collision(g1.base.clone(), g1.name, g2.name));
+    }
+    check_no_rules_against(g1, g2, g1.name, g2.name)?;
+    check_no_rules_against(g2, g1, g1.name, g2.name)?;
+
+    for file1 in &g1.concrete_files {
+        if g2.concrete_files.contains(file1) {
+            return Err(collision(file1.clone(), g1.name, g2.name));
+        }
+    }
+    check_wildcard_vs_concrete(g1, g2, g1.name, g2.name)?;
+    check_wildcard_vs_concrete(g2, g1, g1.name, g2.name)?;
+    check_wildcard_target_overlap(g1, g2, g1.name, g2.name)?;
+    check_wildcard_target_overlap(g2, g1, g1.name, g2.name)?;
+    check_wildcard_pair_collisions(g1, g2)
+}
+
 impl RepoConfig {
     pub fn detect_cross_group_collisions(
         &self,
@@ -324,101 +428,18 @@ impl RepoConfig {
             let Some(target_base) = self.resolve_target_path(group_name, devices, os_info) else {
                 continue;
             };
-            let rules = parse_selection_rules(&group.files)?;
-            let delegated_subpaths = self.descendant_subpaths(group_name);
-            let normalized_base = map_base(&target_base);
-            let mut concrete_files = Vec::new();
-            let mut wildcard_rules = Vec::new();
-            let has_no_rules = rules.is_empty();
-
-            if has_no_rules {
-                concrete_files.push(normalized_base.clone());
-            } else {
-                for rule in &rules {
-                    let raw_pattern = clean_rule_pattern(rule);
-                    let is_dir_slash = raw_pattern.ends_with('/');
-                    let clean_pattern = raw_pattern.trim_end_matches('/');
-                    if clean_pattern.is_empty() {
-                        continue;
-                    }
-                    if clean_pattern.contains('*')
-                        || clean_pattern.contains('?')
-                        || clean_pattern.contains('[')
-                    {
-                        if rule.mode != SelectionMode::Exclude {
-                            wildcard_rules.push(rule.clone());
-                        }
-                    } else if is_dir_slash {
-                        let probe = format!("{clean_pattern}/*");
-                        if rule.mode != SelectionMode::Exclude
-                            && !is_delegated_to_subgroup(&probe, &delegated_subpaths)
-                            && is_included(&rules, &probe)
-                        {
-                            wildcard_rules.push(SelectionRule {
-                                pattern: probe,
-                                mode: rule.mode,
-                                line_no: rule.line_no,
-                            });
-                        }
-                    } else if !is_delegated_to_subgroup(clean_pattern, &delegated_subpaths)
-                        && is_included(&rules, clean_pattern)
-                    {
-                        let target_file = join_base_and_pattern(&normalized_base, clean_pattern);
-                        if !concrete_files.contains(&target_file) {
-                            concrete_files.push(target_file);
-                        }
-                    }
-                }
-            }
-
-            active_groups.push(ActiveGroup {
-                name: group_name.as_str(),
-                base: normalized_base,
-                rules,
-                delegated_subpaths,
-                concrete_files,
-                wildcard_rules,
-                has_no_rules,
-            });
+            let active = build_active_group(
+                group_name.as_str(),
+                group,
+                map_base(&target_base),
+                self.descendant_subpaths(group_name),
+            )?;
+            active_groups.push(active);
         }
 
         for i in 0..active_groups.len() {
             for j in (i + 1)..active_groups.len() {
-                let (g1, g2) = (&active_groups[i], &active_groups[j]);
-
-                if g1.has_no_rules && g2.has_no_rules && g1.base == g2.base {
-                    return Err(collision(g1.base.clone(), g1.name, g2.name));
-                }
-                check_no_rules_against(g1, g2, g1.name, g2.name)?;
-                check_no_rules_against(g2, g1, g1.name, g2.name)?;
-
-                for file1 in &g1.concrete_files {
-                    if g2.concrete_files.contains(file1) {
-                        return Err(collision(file1.clone(), g1.name, g2.name));
-                    }
-                }
-                check_wildcard_vs_concrete(g1, g2, g1.name, g2.name)?;
-                check_wildcard_vs_concrete(g2, g1, g1.name, g2.name)?;
-                check_wildcard_target_overlap(g1, g2, g1.name, g2.name)?;
-                check_wildcard_target_overlap(g2, g1, g1.name, g2.name)?;
-
-                for w1 in &g1.wildcard_rules {
-                    let p1 = clean_rule_pattern(w1);
-                    if !is_effectively_included(g1, p1) {
-                        continue;
-                    }
-                    let target1 = join_base_and_pattern(&g1.base, p1);
-                    for w2 in &g2.wildcard_rules {
-                        let p2 = clean_rule_pattern(w2);
-                        if !is_effectively_included(g2, p2) {
-                            continue;
-                        }
-                        let target2 = join_base_and_pattern(&g2.base, p2);
-                        if target1 == target2 {
-                            return Err(collision(target1, g1.name, g2.name));
-                        }
-                    }
-                }
+                check_group_pair_collisions(&active_groups[i], &active_groups[j])?;
             }
         }
 

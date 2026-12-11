@@ -143,7 +143,7 @@ impl LocalConfig {
         Ok(config)
     }
 
-    pub fn validate(&self) -> Result<(), ConfigError> {
+    fn validate_default_devices(&self) -> Result<(), ConfigError> {
         let mut seen_devices = HashSet::new();
         for dev in &self.default_devices {
             if dev.is_empty() {
@@ -185,15 +185,10 @@ impl LocalConfig {
                 });
             }
         }
+        Ok(())
+    }
 
-        if let Some(ref default_label) = self.default_repo
-            && !self.repos.contains_key(default_label)
-        {
-            return Err(ConfigError::InvalidDefaultRepo {
-                label: default_label.clone(),
-            });
-        }
-
+    fn validate_repos(&self) -> Result<(), ConfigError> {
         for (label, path) in &self.repos {
             if label.is_empty()
                 || !label
@@ -212,43 +207,23 @@ impl LocalConfig {
                 });
             }
 
-            if path.contains("..") {
-                return Err(ConfigError::HardBlockedPath {
-                    path: path.clone(),
-                    reason: "directory traversal ('..') is prohibited".to_string(),
-                });
-            }
-            if path.contains('$') || path.contains('%') {
-                return Err(ConfigError::HardBlockedPath {
-                    path: path.clone(),
-                    reason: "environment variable expansion is prohibited".to_string(),
-                });
-            }
-            if path.contains('\\') {
-                return Err(ConfigError::HardBlockedPath {
-                    path: path.clone(),
-                    reason: "backslash path separators are prohibited".to_string(),
-                });
-            }
+            validate_path_security(path)?;
+        }
+        Ok(())
+    }
 
-            let trimmed = path.trim_end_matches('/');
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        self.validate_default_devices()?;
 
-            if trimmed == "~/.config/dotler" || trimmed.starts_with("~/.config/dotler/") {
-                return Err(ConfigError::HardBlockedPath {
-                    path: path.clone(),
-                    reason: "repository path cannot point inside ~/.config/dotler".to_string(),
-                });
-            }
-
-            if trimmed.split('/').any(|segment| segment == ".git") {
-                return Err(ConfigError::HardBlockedPath {
-                    path: path.clone(),
-                    reason: "repository path cannot target .git directories".to_string(),
-                });
-            }
+        if let Some(ref default_label) = self.default_repo
+            && !self.repos.contains_key(default_label)
+        {
+            return Err(ConfigError::InvalidDefaultRepo {
+                label: default_label.clone(),
+            });
         }
 
-        Ok(())
+        self.validate_repos()
     }
 
     pub fn resolve_repo(&self, requested: Option<&str>) -> Result<(String, PathBuf), ConfigError> {
@@ -266,13 +241,13 @@ impl LocalConfig {
                     label: label.clone(),
                 }),
             }
-        } else if self.repos.len() == 1 {
-            let (label, path) = self.repos.iter().next().unwrap();
-            Ok((label.clone(), expand_tilde(path)))
-        } else if self.repos.is_empty() {
-            Err(ConfigError::NoReposConfigured)
         } else {
-            Err(ConfigError::AmbiguousDefaultRepo)
+            let mut iter = self.repos.iter();
+            match (iter.next(), iter.next()) {
+                (Some((label, path)), None) => Ok((label.clone(), expand_tilde(path))),
+                (None, _) => Err(ConfigError::NoReposConfigured),
+                (Some(_), Some(_)) => Err(ConfigError::AmbiguousDefaultRepo),
+            }
         }
     }
 

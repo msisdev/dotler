@@ -29,7 +29,7 @@ use crate::engine::EngineError;
 use crate::engine::sync::SyncEngine;
 
 use reconcile::{
-    build_file_plan, collect_os_candidates, collect_repo_and_db_candidates,
+    GroupPlanContext, build_file_plan, collect_os_candidates, collect_repo_and_db_candidates,
     collect_single_file_rule_candidates, is_reserved_dotler_or_git,
 };
 
@@ -273,6 +273,17 @@ fn plan_group(
     let delegated_subpaths = engine.repo_config.descendant_subpaths(group_name);
 
     let group_repo_dir = group_repo_dir(&engine.repo_dir, group_name);
+    let plan_ctx = GroupPlanContext {
+        engine,
+        group_name,
+        group_repo_dir: &group_repo_dir,
+        target_base_path: &target_base_path,
+        boundary_dir: &boundary_dir,
+        home_dir,
+        in_project_repo,
+        delegated_subpaths: &delegated_subpaths,
+        rules: &rules,
+    };
     let mut candidates = BTreeSet::new();
     let mut misplaced_rels = BTreeSet::new();
     let cwd_scope = if is_cwd_group {
@@ -280,15 +291,7 @@ fn plan_group(
     } else {
         None
     };
-    collect_repo_and_db_candidates(
-        engine,
-        group_name,
-        &group_repo_dir,
-        &delegated_subpaths,
-        cwd_scope,
-        &mut candidates,
-        &mut misplaced_rels,
-    )?;
+    collect_repo_and_db_candidates(&plan_ctx, cwd_scope, &mut candidates, &mut misplaced_rels)?;
     for misplaced_target in misplaced_ancestor_targets {
         if let Ok(rel) = misplaced_target.strip_prefix(&target_base_path) {
             let rel_str = rel.to_string_lossy().to_string();
@@ -298,23 +301,8 @@ fn plan_group(
             }
         }
     }
-    collect_os_candidates(
-        engine,
-        &target_base_path,
-        &boundary_dir,
-        home_dir,
-        in_project_repo,
-        &delegated_subpaths,
-        &rules,
-        &mut candidates,
-    )?;
-    collect_single_file_rule_candidates(
-        &target_base_path,
-        &group_repo_dir,
-        &delegated_subpaths,
-        &rules,
-        &mut candidates,
-    );
+    collect_os_candidates(&plan_ctx, &mut candidates)?;
+    collect_single_file_rule_candidates(&plan_ctx, &mut candidates);
 
     for rel_path in candidates {
         if is_reserved_dotler_or_git(&rel_path)
@@ -333,17 +321,7 @@ fn plan_group(
             continue;
         }
         let has_misplaced = misplaced_rels.contains(&rel_path);
-        if let Some(entry) = build_file_plan(
-            engine,
-            group_name,
-            &group_repo_dir,
-            &boundary_dir,
-            home_dir,
-            &rules,
-            rel_path,
-            target_os_path,
-            has_misplaced,
-        )? {
+        if let Some(entry) = build_file_plan(&plan_ctx, rel_path, target_os_path, has_misplaced)? {
             plans.push(entry);
         }
     }

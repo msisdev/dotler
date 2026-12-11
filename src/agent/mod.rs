@@ -1,7 +1,7 @@
 //! AI coding agent context briefing and built-in Model Context Protocol (MCP) server.
 //!
 //! Provides `dotler ai` one-shot briefings, onboarding hints for `dotler.toml` and `dotler init`,
-//! and a stateless JSON-RPC 2.0 stdio MCP server exposing 7 dotfile operations.
+//! and a stateless JSON-RPC 2.0 stdio MCP server exposing 8 dotfile operations.
 
 pub mod briefing;
 pub mod mcp;

@@ -13,13 +13,13 @@ use crate::engine::EngineError;
 use crate::engine::git_transport::TempDirGuard;
 
 pub use crate::engine::git_clone::{
-    CloneReport, GroupSelector, STAGING_CLONE_PREFIX, clone_repo, clone_repo_with_observer,
-    run_git_clone,
+    CloneReport, CloneRequest, GroupSelector, STAGING_CLONE_PREFIX, clone_repo,
+    clone_repo_with_observer, clone_repo_with_request, run_git_clone,
 };
 pub use crate::engine::git_install::{
-    BACKUPS_DIR_NAME, InstallReport, PathOverride, UninstallReport, install_remote,
-    install_remote_with_observer, install_remote_with_options, run_git_install, run_git_uninstall,
-    uninstall_remote, uninstall_remote_with_observer,
+    BACKUPS_DIR_NAME, InstallReport, InstallRequest, UninstallReport, install_remote,
+    install_remote_with_observer, install_remote_with_options, install_remote_with_request,
+    run_git_install, run_git_uninstall, uninstall_remote, uninstall_remote_with_observer,
 };
 pub use crate::engine::git_transport::{GitRunner, fetch_http_text};
 

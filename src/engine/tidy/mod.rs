@@ -4,7 +4,7 @@ mod planner;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -31,7 +31,8 @@ use crate::engine::observer::{
 use crate::engine::sync::SyncEngine;
 
 use planner::{
-    PlannedOrphanOp, RepoArtifactKind, RepoTidyKind, plan_repo_tidy_ops, summarize_tidy_dry_run,
+    PlannedOrphanOp, PlannedRepoTidyOp, RepoArtifactKind, RepoTidyKind, plan_repo_tidy_ops,
+    summarize_tidy_dry_run,
 };
 
 /// Policy governing how `dotler tidy` handles orphaned files on the OS filesystem.
@@ -113,22 +114,7 @@ pub fn tidy_groups_with_observer(
         .state_db
         .list_synced_files(Some(&engine.repo_label))?;
 
-    for filter in group_filters {
-        let exists_in_repo = engine
-            .repo_config
-            .groups
-            .keys()
-            .any(|g| group_matches_filter(g, filter));
-        let exists_in_db = all_synced
-            .iter()
-            .any(|r| group_matches_filter(&r.group_name, filter));
-        if !exists_in_repo && !exists_in_db {
-            return Err(EngineError::GroupNotFound {
-                group: filter.clone(),
-                available: engine.repo_config.groups.keys().cloned().collect(),
-            });
-        }
-    }
+    validate_tidy_group_filters(engine, group_filters, &all_synced)?;
 
     let mut preview_entries: Vec<PlanPreviewEntry> = Vec::new();
     let synced_by_target: HashMap<String, SyncedFileRecord> = all_synced
@@ -136,7 +122,7 @@ pub fn tidy_groups_with_observer(
         .map(|r| (r.target_path.clone(), r.clone()))
         .collect();
 
-    // 1. Scan repository groups for in-repo format reconciliation, hierarchical relocation, and locally deleted files
+    // 1. Scan repository groups for format reconciliation, hierarchical relocation, and deleted files
     let (repo_ops, pruned_repo_targets) = plan_repo_tidy_ops(
         engine,
         group_filters,
@@ -165,19 +151,57 @@ pub fn tidy_groups_with_observer(
     }
 
     let mut report = TidyReport::default();
-    for op in repo_ops {
-        let len = execute_repo_tidy_op(
-            engine,
-            &op.group_name,
-            &op.rel_path,
-            &op.os_target_str,
-            &op.prune_stop_dir,
-            &synced_by_target,
-            &op.kind,
-            &mut report,
-        )?;
+    for op in &repo_ops {
+        let len = execute_repo_tidy_op(engine, op, &synced_by_target, &mut report)?;
         observer.on_file_progress(&op.group_name, &op.group_base, &op.rel_path, len);
     }
+    execute_orphan_ops(engine, orphan_ops, policy, &mut report, observer);
+
+    if has_tidy_changes(&report) {
+        observer.finish_progress();
+    }
+    Ok(report)
+}
+
+fn validate_tidy_group_filters(
+    engine: &SyncEngine,
+    group_filters: &[String],
+    all_synced: &[SyncedFileRecord],
+) -> Result<(), EngineError> {
+    for filter in group_filters {
+        let exists_in_repo = engine
+            .repo_config
+            .groups
+            .keys()
+            .any(|g| group_matches_filter(g, filter));
+        let exists_in_db = all_synced
+            .iter()
+            .any(|r| group_matches_filter(&r.group_name, filter));
+        if !exists_in_repo && !exists_in_db {
+            return Err(EngineError::GroupNotFound {
+                group: filter.clone(),
+                available: engine.repo_config.groups.keys().cloned().collect(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn has_tidy_changes(report: &TidyReport) -> bool {
+    report.encrypted_in_repo > 0
+        || report.decrypted_in_repo > 0
+        || report.removed_from_repo > 0
+        || !report.removed_os_orphans.is_empty()
+        || !report.untracked_kept_orphans.is_empty()
+}
+
+fn execute_orphan_ops(
+    engine: &SyncEngine,
+    orphan_ops: Vec<PlannedOrphanOp>,
+    policy: TidyOrphanPolicy,
+    report: &mut TidyReport,
+    observer: &mut dyn CommandObserver,
+) {
     for op in orphan_ops {
         if policy == TidyOrphanPolicy::PurgeFromOs {
             if op.orphan_path.is_file() || is_symlink(&op.orphan_path) {
@@ -191,16 +215,6 @@ pub fn tidy_groups_with_observer(
         let _ = engine.state_db.remove_synced_file(&op.orphan_path_str);
         observer.on_file_progress(&op.group_name, &op.group_base, &op.rel_path, None);
     }
-
-    if report.encrypted_in_repo > 0
-        || report.decrypted_in_repo > 0
-        || report.removed_from_repo > 0
-        || !report.removed_os_orphans.is_empty()
-        || !report.untracked_kept_orphans.is_empty()
-    {
-        observer.finish_progress();
-    }
-    Ok(report)
 }
 
 fn plan_orphan_ops(
@@ -212,37 +226,7 @@ fn plan_orphan_ops(
     pruned_repo_targets: &HashSet<String>,
     preview_entries: &mut Vec<PlanPreviewEntry>,
 ) -> Result<Vec<PlannedOrphanOp>, EngineError> {
-    let plans = if group_filters.is_empty() {
-        plan(engine, None, lock)?
-    } else {
-        let mut collected = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        for g in group_filters {
-            if engine
-                .repo_config
-                .groups
-                .keys()
-                .any(|k| group_matches_filter(k, g))
-            {
-                for p in plan(engine, Some(g.as_str()), lock)? {
-                    if seen.insert((p.group_name.clone(), p.target_os_path.clone())) {
-                        collected.push(p);
-                    }
-                }
-            }
-        }
-        collected
-    };
-
-    let active_target_paths: HashSet<String> = plans
-        .iter()
-        .filter(|p| {
-            p.status != FileSyncStatus::Orphaned
-                && !(p.status == FileSyncStatus::MissingLocally && !p.repo_file_path.is_file())
-        })
-        .map(|p| p.target_os_path.to_string_lossy().to_string())
-        .collect();
-
+    let active_target_paths = collect_active_target_paths(engine, group_filters, lock)?;
     let effective_cwd = engine.effective_cwd()?;
     let canon_cwd = resolve_with_existing_ancestors(&effective_cwd);
 
@@ -255,59 +239,11 @@ fn plan_orphan_ops(
         {
             continue;
         }
-        if engine.skip_encrypted {
-            let (owner_group, owner_rel) =
-                if engine.repo_config.groups.contains_key(&rec.group_name) {
-                    let (g, r) = engine
-                        .repo_config
-                        .resolve_owning_group(&rec.group_name, &rec.relative_path);
-                    (Some(g), r)
-                } else {
-                    let (rec_root, rec_sub_opt) = split_group_root_and_subpath(&rec.group_name);
-                    if let Some(rec_sub) = rec_sub_opt
-                        && engine.repo_config.groups.contains_key(rec_root)
-                    {
-                        let combined = format!("{rec_sub}/{}", rec.relative_path);
-                        let (g, r) = engine.repo_config.resolve_owning_group(rec_root, &combined);
-                        (Some(g), r)
-                    } else {
-                        (None, rec.relative_path.clone())
-                    }
-                };
-            let enc_repo_exists = group_repo_dir(&engine.repo_dir, &rec.group_name)
-                .join(format!("{}{CONTENT_ENC_SUFFIX}", rec.relative_path))
-                .is_file();
-            let rule_is_encrypted = owner_group.is_some_and(|g_name| {
-                engine
-                    .repo_config
-                    .groups
-                    .get(g_name)
-                    .and_then(|group_cfg| parse_selection_rules(&group_cfg.files).ok())
-                    .is_some_and(|rules| {
-                        evaluate_selection(&rules, &owner_rel).is_some_and(|m| m.is_encrypted())
-                    })
-            });
-            if enc_repo_exists || rule_is_encrypted {
-                continue;
-            }
+        if engine.skip_encrypted && should_skip_encrypted_orphan(engine, &rec) {
+            continue;
         }
-        let (rec_root, _) = split_group_root_and_subpath(&rec.group_name);
-        let is_cwd_group = engine
-            .repo_config
-            .resolve_target_path(&rec.group_name, &engine.devices, &engine.os_info)
-            .or_else(|| {
-                engine
-                    .repo_config
-                    .resolve_target_path(rec_root, &engine.devices, &engine.os_info)
-            })
-            .is_some_and(|s| is_cwd_group_path(&s));
-        if is_cwd_group {
-            let rec_path = Path::new(&rec.target_path);
-            if !rec_path.starts_with(&effective_cwd)
-                && !resolve_with_existing_ancestors(rec_path).starts_with(&canon_cwd)
-            {
-                continue;
-            }
+        if is_outside_cwd_orphan_scope(engine, &rec, &effective_cwd, &canon_cwd) {
+            continue;
         }
         if pruned_repo_targets.contains(&rec.target_path)
             || active_target_paths.contains(&rec.target_path)
@@ -340,6 +276,101 @@ fn plan_orphan_ops(
     }
 
     Ok(orphan_ops)
+}
+
+fn collect_active_target_paths(
+    engine: &SyncEngine,
+    group_filters: &[String],
+    lock: &DotlerLockGuard,
+) -> Result<HashSet<String>, EngineError> {
+    let plans = if group_filters.is_empty() {
+        plan(engine, None, lock)?
+    } else {
+        let mut collected = Vec::new();
+        let mut seen = BTreeSet::new();
+        for g in group_filters {
+            if engine
+                .repo_config
+                .groups
+                .keys()
+                .any(|k| group_matches_filter(k, g))
+            {
+                for p in plan(engine, Some(g.as_str()), lock)? {
+                    if seen.insert((p.group_name.clone(), p.target_os_path.clone())) {
+                        collected.push(p);
+                    }
+                }
+            }
+        }
+        collected
+    };
+
+    Ok(plans
+        .iter()
+        .filter(|p| {
+            p.status != FileSyncStatus::Orphaned
+                && !(p.status == FileSyncStatus::MissingLocally && !p.repo_file_path.is_file())
+        })
+        .map(|p| p.target_os_path.to_string_lossy().to_string())
+        .collect())
+}
+
+fn should_skip_encrypted_orphan(engine: &SyncEngine, rec: &SyncedFileRecord) -> bool {
+    let (owner_group, owner_rel) = if engine.repo_config.groups.contains_key(&rec.group_name) {
+        let (g, r) = engine
+            .repo_config
+            .resolve_owning_group(&rec.group_name, &rec.relative_path);
+        (Some(g), r)
+    } else {
+        let (rec_root, rec_sub_opt) = split_group_root_and_subpath(&rec.group_name);
+        if let Some(rec_sub) = rec_sub_opt
+            && engine.repo_config.groups.contains_key(rec_root)
+        {
+            let combined = format!("{rec_sub}/{}", rec.relative_path);
+            let (g, r) = engine.repo_config.resolve_owning_group(rec_root, &combined);
+            (Some(g), r)
+        } else {
+            (None, rec.relative_path.clone())
+        }
+    };
+    let enc_repo_exists = group_repo_dir(&engine.repo_dir, &rec.group_name)
+        .join(format!("{}{CONTENT_ENC_SUFFIX}", rec.relative_path))
+        .is_file();
+    let rule_is_encrypted = owner_group.is_some_and(|g_name| {
+        engine
+            .repo_config
+            .groups
+            .get(g_name)
+            .and_then(|group_cfg| parse_selection_rules(&group_cfg.files).ok())
+            .is_some_and(|rules| {
+                evaluate_selection(&rules, &owner_rel).is_some_and(|m| m.is_encrypted())
+            })
+    });
+    enc_repo_exists || rule_is_encrypted
+}
+
+fn is_outside_cwd_orphan_scope(
+    engine: &SyncEngine,
+    rec: &SyncedFileRecord,
+    effective_cwd: &Path,
+    canon_cwd: &Path,
+) -> bool {
+    let (rec_root, _) = split_group_root_and_subpath(&rec.group_name);
+    let is_cwd_group = engine
+        .repo_config
+        .resolve_target_path(&rec.group_name, &engine.devices, &engine.os_info)
+        .or_else(|| {
+            engine
+                .repo_config
+                .resolve_target_path(rec_root, &engine.devices, &engine.os_info)
+        })
+        .is_some_and(|s| is_cwd_group_path(&s));
+    if !is_cwd_group {
+        return false;
+    }
+    let rec_path = Path::new(&rec.target_path);
+    !rec_path.starts_with(effective_cwd)
+        && !resolve_with_existing_ancestors(rec_path).starts_with(canon_cwd)
 }
 
 /// Runs `tidy` for an optional single group filter using [`NoopObserver`].
@@ -461,18 +492,34 @@ fn read_tidy_source_plaintext(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+fn finalize_repo_conversion(
+    engine: &SyncEngine,
+    op: &PlannedRepoTidyOp,
+    src_path: &Path,
+    dest_path: &Path,
+    synced_by_target: &HashMap<String, SyncedFileRecord>,
+) -> Result<(), EngineError> {
+    if src_path != dest_path {
+        let _ = fs::remove_file(src_path);
+        prune_empty_parent_dirs(src_path, &op.prune_stop_dir);
+    }
+    sync_ledger_group_if_needed(
+        engine,
+        synced_by_target,
+        &op.os_target_str,
+        &op.group_name,
+        &op.rel_path,
+        false,
+    )
+}
+
 fn execute_repo_tidy_op(
     engine: &SyncEngine,
-    group_name: &str,
-    clean_rel: &str,
-    os_target_str: &str,
-    prune_stop_dir: &Path,
+    op: &PlannedRepoTidyOp,
     synced_by_target: &HashMap<String, SyncedFileRecord>,
-    kind: &RepoTidyKind,
     report: &mut TidyReport,
 ) -> Result<Option<u64>, EngineError> {
-    match kind {
+    match &op.kind {
         RepoTidyKind::ConvertToContentEnc {
             src_path,
             src_kind,
@@ -483,18 +530,7 @@ fn execute_repo_tidy_op(
             let len = plaintext.len() as u64;
             let enc = vault_key.encrypt_file(&plaintext)?;
             write_file_safe(enc_path, &enc.to_bytes())?;
-            if src_path != enc_path {
-                let _ = fs::remove_file(src_path);
-                prune_empty_parent_dirs(src_path, prune_stop_dir);
-            }
-            sync_ledger_group_if_needed(
-                engine,
-                synced_by_target,
-                os_target_str,
-                group_name,
-                clean_rel,
-                false,
-            )?;
+            finalize_repo_conversion(engine, op, src_path, enc_path, synced_by_target)?;
             report.encrypted_in_repo += 1;
             Ok(Some(len))
         }
@@ -509,18 +545,7 @@ fn execute_repo_tidy_op(
             let len = plaintext.len() as u64;
             let (_, fenc) = vault_key.encrypt_full_file(clean_rel, &plaintext)?;
             write_file_safe(fenc_path, &fenc.to_bytes())?;
-            if src_path != fenc_path {
-                let _ = fs::remove_file(src_path);
-                prune_empty_parent_dirs(src_path, prune_stop_dir);
-            }
-            sync_ledger_group_if_needed(
-                engine,
-                synced_by_target,
-                os_target_str,
-                group_name,
-                clean_rel,
-                false,
-            )?;
+            finalize_repo_conversion(engine, op, src_path, fenc_path, synced_by_target)?;
             report.encrypted_in_repo += 1;
             Ok(Some(len))
         }
@@ -532,24 +557,13 @@ fn execute_repo_tidy_op(
             let decrypted = read_tidy_source_plaintext(engine, enc_path, *src_kind)?;
             let len = decrypted.len() as u64;
             write_file_safe(plain_path, &decrypted)?;
-            if enc_path != plain_path {
-                let _ = fs::remove_file(enc_path);
-                prune_empty_parent_dirs(enc_path, prune_stop_dir);
-            }
-            sync_ledger_group_if_needed(
-                engine,
-                synced_by_target,
-                os_target_str,
-                group_name,
-                clean_rel,
-                false,
-            )?;
+            finalize_repo_conversion(engine, op, enc_path, plain_path, synced_by_target)?;
             report.decrypted_in_repo += 1;
             Ok(Some(len))
         }
         RepoTidyKind::RemoveExcluded { repo_path } => {
             let _ = fs::remove_file(repo_path);
-            prune_empty_parent_dirs(repo_path, prune_stop_dir);
+            prune_empty_parent_dirs(repo_path, &op.prune_stop_dir);
             report.removed_from_repo += 1;
             Ok(None)
         }
@@ -560,7 +574,7 @@ fn execute_repo_tidy_op(
             if repo_path.is_file() {
                 fs::remove_file(repo_path)?;
             }
-            prune_empty_parent_dirs(repo_path, prune_stop_dir);
+            prune_empty_parent_dirs(repo_path, &op.prune_stop_dir);
             engine.state_db.remove_synced_file(target_path_str)?;
             report.removed_from_repo += 1;
             Ok(None)

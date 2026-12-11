@@ -12,9 +12,8 @@ pub mod resource {
 }
 
 pub use local::{
-    KeyStore, LOCAL_CONFIG_DIR, LOCAL_CONFIG_FILE, LOCAL_KEYS_FILE, LocalConfig,
-    RESERVED_OS_PREFIX, find_ancestor_repo_dir, get_local_config, resolve_repo_path_from_dir,
-    resolve_repo_path_with_cwd,
+    LOCAL_CONFIG_DIR, LOCAL_CONFIG_FILE, LocalConfig, RESERVED_OS_PREFIX, find_ancestor_repo_dir,
+    get_local_config, resolve_repo_path_from_dir, resolve_repo_path_with_cwd,
 };
 pub use repo::{
     GroupConfig, OsInfo, RepoConfig, SelectionMode, SelectionRule, VaultConfig, get_repo_config,
@@ -86,13 +85,6 @@ pub enum ConfigError {
     },
     AtomicRenameFailed(String),
     RepoPathNotFound(String),
-    ConflictingKeyStoreConfig {
-        reason: String,
-    },
-    InvalidPasswordFile {
-        path: String,
-        reason: String,
-    },
 }
 
 impl std::fmt::Display for ConfigError {
@@ -153,12 +145,6 @@ impl std::fmt::Display for ConfigError {
             ),
             Self::AtomicRenameFailed(m) => write!(f, "Atomic rename failed for '{m}'"),
             Self::RepoPathNotFound(m) => write!(f, "Repository path not found: '{m}'"),
-            Self::ConflictingKeyStoreConfig { reason } => {
-                write!(f, "Conflicting key store configuration: {reason}")
-            }
-            Self::InvalidPasswordFile { path, reason } => {
-                write!(f, "Invalid password_file '{path}': {reason}")
-            }
         }
     }
 }

@@ -12,7 +12,6 @@ use crate::config::{ConfigError, StateError};
 
 pub const LOCAL_CONFIG_DIR: &str = "~/.config/dotler";
 pub const LOCAL_CONFIG_FILE: &str = "~/.config/dotler/config.toml";
-pub const LOCAL_KEYS_FILE: &str = "~/.config/dotler/keys.toml";
 pub const RESERVED_OS_PREFIX: &str = "os-";
 
 pub fn expand_tilde(path: &str) -> PathBuf {
@@ -98,54 +97,20 @@ pub fn find_ancestor_repo_dir(start_dir: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Persistent local passphrase storage backend configured in `~/.config/dotler/config.toml`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum KeyStore {
-    #[default]
-    Keyring,
-    File,
-    None,
+fn default_use_keyring() -> bool {
+    true
 }
 
-impl KeyStore {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Keyring => "keyring",
-            Self::File => "file",
-            Self::None => "none",
-        }
-    }
-
-    pub fn is_enabled(&self) -> bool {
-        !matches!(self, Self::None)
-    }
-}
-
-#[derive(Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawLocalConfig {
-    #[serde(default)]
-    default_devices: Vec<String>,
-    #[serde(default)]
-    default_repo: Option<String>,
-    #[serde(default)]
-    key_store: Option<KeyStore>,
-    #[serde(default)]
-    use_keyring: Option<bool>,
-    #[serde(default)]
-    password_file: Option<String>,
-    #[serde(default)]
-    repos: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LocalConfig {
+    #[serde(default)]
     pub default_devices: Vec<String>,
+    #[serde(default)]
     pub default_repo: Option<String>,
-    pub key_store: KeyStore,
-    pub password_file: Option<String>,
+    #[serde(default = "default_use_keyring")]
     pub use_keyring: bool,
+    #[serde(default)]
     pub repos: BTreeMap<String, String>,
 }
 
@@ -154,71 +119,17 @@ impl Default for LocalConfig {
         Self {
             default_devices: Vec::new(),
             default_repo: None,
-            key_store: KeyStore::Keyring,
-            password_file: None,
             use_keyring: true,
             repos: BTreeMap::new(),
         }
     }
 }
 
-impl<'de> Deserialize<'de> for LocalConfig {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let raw = RawLocalConfig::deserialize(deserializer)?;
-        let key_store = match (raw.key_store, raw.use_keyring) {
-            (None, None) => KeyStore::Keyring,
-            (Some(ks), None) => ks,
-            (None, Some(true)) => KeyStore::Keyring,
-            (None, Some(false)) => KeyStore::None,
-            (Some(KeyStore::Keyring), Some(true)) => KeyStore::Keyring,
-            (Some(KeyStore::None), Some(false)) => KeyStore::None,
-            (Some(ks), Some(uk)) => {
-                return Err(serde::de::Error::custom(format!(
-                    "conflicting_key_store: key_store = \"{}\" conflicts with use_keyring = {uk}",
-                    ks.as_str()
-                )));
-            }
-        };
-        Ok(Self {
-            default_devices: raw.default_devices,
-            default_repo: raw.default_repo,
-            key_store,
-            password_file: raw.password_file,
-            use_keyring: key_store == KeyStore::Keyring,
-            repos: raw.repos,
-        })
-    }
-}
-
 impl LocalConfig {
-    /// Returns the effective persistent key store backend, honoring struct literals where
-    /// `use_keyring` was set to `false` alongside the default `key_store`.
-    pub fn effective_key_store(&self) -> KeyStore {
-        if self.key_store == KeyStore::Keyring && !self.use_keyring {
-            KeyStore::None
-        } else {
-            self.key_store
-        }
-    }
-
-    /// Collects all known repository root paths (registered `[repos]` plus CWD ancestor repo)
-    /// for guarding password files against repository placement.
-    pub fn repo_roots(&self) -> Vec<PathBuf> {
-        self.candidate_repos_with_cwd()
-            .into_iter()
-            .map(|(_, path)| path)
-            .collect()
-    }
-
     pub fn parse(content: &str) -> Result<Self, ConfigError> {
         let config: LocalConfig = toml::from_str(content).map_err(|e| {
             let msg = e.to_string();
-            if msg.contains("conflicting_key_store:") {
-                ConfigError::ConflictingKeyStoreConfig { reason: msg }
-            } else if msg.contains("unknown field") {
+            if msg.contains("unknown field") {
                 ConfigError::UnknownField {
                     field: msg.clone(),
                     hint: "Check config.toml for unexpected or misspelled fields.".to_string(),
@@ -337,72 +248,6 @@ impl LocalConfig {
             }
         }
 
-        if let Some(ref pw_file) = self.password_file {
-            let trimmed = pw_file.trim();
-            if trimmed.is_empty() {
-                return Err(ConfigError::InvalidPasswordFile {
-                    path: pw_file.clone(),
-                    reason: "password_file cannot be empty".to_string(),
-                });
-            }
-            if trimmed.contains("..") {
-                return Err(ConfigError::HardBlockedPath {
-                    path: pw_file.clone(),
-                    reason: "directory traversal ('..') is prohibited in password_file".to_string(),
-                });
-            }
-            if trimmed.contains('$') || trimmed.contains('%') {
-                return Err(ConfigError::HardBlockedPath {
-                    path: pw_file.clone(),
-                    reason: "environment variable expansion is prohibited in password_file"
-                        .to_string(),
-                });
-            }
-            if trimmed.contains('\\') {
-                return Err(ConfigError::HardBlockedPath {
-                    path: pw_file.clone(),
-                    reason: "backslash path separators are prohibited in password_file".to_string(),
-                });
-            }
-            let is_tilde = trimmed.starts_with("~/");
-            let is_abs = Path::new(trimmed).is_absolute();
-            if !is_tilde && !is_abs {
-                return Err(ConfigError::InvalidPasswordFile {
-                    path: pw_file.clone(),
-                    reason: "password_file must be an absolute path or start with '~/'".to_string(),
-                });
-            }
-            let norm_pw = normalize_lexical_path(&expand_tilde(trimmed));
-            let resolved_pw = resolve_with_existing_ancestors(&norm_pw);
-            let dotler_dir = normalize_lexical_path(&expand_tilde(LOCAL_CONFIG_DIR));
-            let resolved_dotler = resolve_with_existing_ancestors(&dotler_dir);
-            if norm_pw == dotler_dir
-                || norm_pw == dotler_dir.join("config.toml")
-                || norm_pw == dotler_dir.join("state.db")
-                || norm_pw == dotler_dir.join("dotler.lock")
-                || norm_pw == dotler_dir.join("keys.toml")
-                || resolved_pw == resolved_dotler.join("keys.toml")
-            {
-                return Err(ConfigError::HardBlockedPath {
-                    path: pw_file.clone(),
-                    reason: "password_file cannot target internal ~/.config/dotler files"
-                        .to_string(),
-                });
-            }
-            for repo_raw in self.repos.values() {
-                let norm_repo = normalize_lexical_path(&expand_tilde(repo_raw));
-                let resolved_repo = resolve_with_existing_ancestors(&norm_repo);
-                if norm_pw.starts_with(&norm_repo) || resolved_pw.starts_with(&resolved_repo) {
-                    return Err(ConfigError::HardBlockedPath {
-                        path: pw_file.clone(),
-                        reason:
-                            "password_file cannot reside inside a registered dotfile repository"
-                                .to_string(),
-                    });
-                }
-            }
-        }
-
         Ok(())
     }
 
@@ -451,14 +296,9 @@ impl LocalConfig {
             None => "# default_repo = \"default\"".to_string(),
         };
 
-        let key_store_val = toml::Value::String(self.effective_key_store().as_str().to_string());
-        let password_file_line = match &self.password_file {
-            Some(pw) => format!("password_file = {}", toml::Value::String(pw.clone())),
-            None => "# password_file = \"~/.secrets/dotler.pass\"".to_string(),
-        };
-
         let mut out = format!(
-            "# Priority-ordered device profile names for path matching\ndefault_devices = {devices_val}\n\n# Default repository label used when --repo is omitted\n{default_repo_line}\n\n# Persistent passphrase store backend (\"keyring\", \"file\", or \"none\")\nkey_store = {key_store_val}\n\n# Optional read-only external passphrase file path\n{password_file_line}\n\n# Registered dotfile repositories (<label> = \"~/path\")\n[repos]\n"
+            "# Priority-ordered device profile names for path matching\ndefault_devices = {devices_val}\n\n# Default repository label used when --repo is omitted\n{default_repo_line}\n\n# Store and retrieve vault passphrases via OS keyring\nuse_keyring = {}\n\n# Registered dotfile repositories (<label> = \"~/path\")\n[repos]\n",
+            self.use_keyring
         );
 
         for (label, repo_path) in &self.repos {
@@ -758,8 +598,6 @@ devices = ["laptop"]
         let config = LocalConfig {
             default_devices: vec!["laptop".to_string()],
             default_repo: Some("dotfiles".to_string()),
-            key_store: KeyStore::Keyring,
-            password_file: None,
             use_keyring: true,
             repos,
         };
@@ -774,12 +612,11 @@ devices = ["laptop"]
         assert!(raw_saved.contains(
             "# Default repository label used when --repo is omitted\ndefault_repo = \"dotfiles\""
         ));
-        assert!(raw_saved.contains(
-            "# Persistent passphrase store backend (\"keyring\", \"file\", or \"none\")\nkey_store = \"keyring\""
-        ));
-        assert!(raw_saved.contains(
-            "# Optional read-only external passphrase file path\n# password_file = \"~/.secrets/dotler.pass\""
-        ));
+        assert!(
+            raw_saved.contains(
+                "# Store and retrieve vault passphrases via OS keyring\nuse_keyring = true"
+            )
+        );
         assert!(
             raw_saved.contains("# Registered dotfile repositories (<label> = \"~/path\")\n[repos]")
         );
@@ -792,40 +629,10 @@ devices = ["laptop"]
     fn test_local_config_use_keyring_default_and_explicit_false() {
         let default_cfg = LocalConfig::parse("").expect("empty config should parse");
         assert!(default_cfg.use_keyring);
-        assert_eq!(default_cfg.effective_key_store(), KeyStore::Keyring);
 
         let disabled_cfg =
             LocalConfig::parse("use_keyring = false\n").expect("use_keyring = false should parse");
         assert!(!disabled_cfg.use_keyring);
-        assert_eq!(disabled_cfg.effective_key_store(), KeyStore::None);
-
-        let file_cfg = LocalConfig::parse(
-            "key_store = \"file\"\npassword_file = \"~/.secrets/dotler.pass\"\n",
-        )
-        .expect("key_store = file and password_file should parse");
-        assert_eq!(file_cfg.effective_key_store(), KeyStore::File);
-        assert!(!file_cfg.use_keyring);
-        assert_eq!(
-            file_cfg.password_file.as_deref(),
-            Some("~/.secrets/dotler.pass")
-        );
-
-        let conflict = LocalConfig::parse("key_store = \"file\"\nuse_keyring = true\n")
-            .expect_err("conflicting key_store and use_keyring must fail");
-        assert!(matches!(
-            conflict,
-            ConfigError::ConflictingKeyStoreConfig { .. }
-        ));
-
-        let repo_pw = LocalConfig::parse(
-            "password_file = \"~/dots/secret.pass\"\n[repos]\nmain = \"~/dots\"\n",
-        )
-        .expect_err("password_file inside registered repo must be blocked");
-        assert!(matches!(repo_pw, ConfigError::HardBlockedPath { .. }));
-
-        let rel_pw = LocalConfig::parse("password_file = \"relative.pass\"\n")
-            .expect_err("relative password_file must be rejected");
-        assert!(matches!(rel_pw, ConfigError::InvalidPasswordFile { .. }));
 
         let dir = tempdir().expect("tempdir");
         let config_path = dir.path().join("config.toml");
@@ -834,7 +641,6 @@ devices = ["laptop"]
             .expect("atomic save must succeed");
         let reloaded = LocalConfig::load(&config_path).expect("reload must succeed");
         assert!(!reloaded.use_keyring);
-        assert_eq!(reloaded.effective_key_store(), KeyStore::None);
     }
 
     #[test]

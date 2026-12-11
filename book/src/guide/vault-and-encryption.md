@@ -135,9 +135,9 @@ files = "* enc=full"
 - **Most-specific sub-group wins**: Files under `./notes/sleep` are delegated to `[vault.sleep]` (`vault/sleep/<32-hex>.dotler.fenc`), while root files and unlisted folders fall back to `[vault]` (`vault/<32-hex>.dotler.fenc`).
 - **Subtree commands & in-place relocation**: Running `dotler import vault` or `dotler status vault` targets `[vault]` and all `vault.*` sub-groups together, and running `dotler tidy` after adding or removing a sub-group relocates existing archives across `vault/` and `vault/<sub...>/` without losing data.
 
-## 4. Key Store, Password Files & Passphrase Resolution
+## 4. OS Keyring & Passphrase Resolution
 
-By default (`key_store = "keyring"` in `~/.config/dotler/config.toml`), Dotler provisions your master passphrase in your operating system's native credential manager at vault and repository lifecycle boundaries (`dotler init`, `dotler vault init`, `dotler vault from`, `dotler vault rotate <password|recovery|key>`, `dotler vault recover`) so `import`, `export`, and `tidy` run with zero passphrase prompts:
+By default (`use_keyring = true` in `~/.config/dotler/config.toml`), Dotler provisions your master passphrase in your operating system's native credential manager at vault and repository lifecycle boundaries (`dotler init`, `dotler vault init`, `dotler vault from`, `dotler vault rotate <password|recovery|key>`, `dotler vault recover`) so `import`, `export`, and `tidy` run with zero passphrase prompts:
 
 - **macOS**: Keychain (`/usr/bin/security`)
 - **Linux / Unix**: Native D-Bus Secret Service (`org.freedesktop.secrets`, e.g., GNOME Keyring / KDE Wallet—zero `secret-tool` binary dependency)
@@ -146,10 +146,10 @@ By default (`key_store = "keyring"` in `~/.config/dotler/config.toml`), Dotler p
 Keys are isolated per `vault_id` (`service = "dotler"`, `account = "<vault_id>"`) so multiple independent repositories with distinct passphrases coexist cleanly, with automatic fallback to the `default` slot:
 
 ```sh
-# Inspect active key_store, vault_id, and unlock readiness across registered repositories
+# Inspect vault_id and OS keyring readiness across registered repositories
 dotler vault ls
 
-# Register an already-initialized repository's vault passphrase in your configured key_store
+# Register an already-initialized repository's vault passphrase in your OS keyring
 dotler vault init
 ```
 
@@ -157,75 +157,35 @@ dotler vault init
 
 | Status | Meaning |
 | :--- | :--- |
-| `vault_slot` | Dedicated `<vault_id>` slot in the active `key_store` (`keyring` or `file`) unlocks `password_slot` |
-| `default_fallback` | Global `default` slot in the active `key_store` unlocks `password_slot` |
-| `password_file` | External read-only password file (`--password-file`, `DOTLER_PASSPHRASE_FILE`, or `config.toml password_file`) unlocks `password_slot` |
-| `mismatch` | Stored passphrase for `<vault_id>` fails verification against `password_slot` |
-| `locked` | No matching passphrase is stored in the active `key_store` (run `dotler vault init`) |
-| `disabled` | Persistent key storage is disabled via `key_store = "none"` (or legacy `use_keyring = false`) |
+| `vault_slot` | Dedicated `<vault_id>` slot in the OS keyring unlocks `password_slot` |
+| `default_fallback` | Global `default` keyring slot unlocks `password_slot` |
+| `mismatch` | Keyring holds an outdated passphrase for `<vault_id>` that fails verification |
+| `locked` | No matching passphrase is stored in the OS keyring (run `dotler vault init`) |
+| `disabled` | OS keyring usage is turned off via `use_keyring = false` in `config.toml` |
 | `no_vault` | Repository has no vault configured in `dotler.toml` |
 | `missing_repo` | Registered repository path or `dotler.toml` does not exist on disk |
 
-### Passphrase Supply Priority Order
+### 3-Tier Passphrase Supply Order
 
-Whenever Dotler needs to unlock a vault during `import`, `export`, `tidy`, or `status`, it resolves the passphrase in strict priority order:
+Whenever Dotler needs to unlock a vault during `import`, `export`, `tidy`, `git clone`, or `git install`, it resolves the passphrase in order:
 
-0. **Explicit CLI `--password-file <path>`**: Single-use read-only override from an external secret file (never auto-cached into `key_store`).
-1. **Persistent Local Key Store** (`key_store = "keyring"` or opt-in `key_store = "file"`): `<vault_id>` slot first, then `default` fallback slot.
-2. **External / Automation Channels**: `--password-stdin` (on vault/init commands), `DOTLER_PASSPHRASE_FILE`, `password_file` in `config.toml`, or `DOTLER_PASSPHRASE`.
-3. **Interactive Terminal Prompt**: `*`-masked hidden TTY prompt (in non-interactive mode without an automated credential source, Dotler exits with code `4`).
+1. **OS Keyring** (only when `use_keyring = true`): `<vault_id>` slot first, then `default` fallback slot.
+2. **Standard Input / Environment**: `--password-stdin` (on vault/init commands) or `DOTLER_PASSPHRASE`.
+3. **Interactive Terminal Prompt**: `*`-masked hidden TTY prompt (in non-interactive mode without Tier 1 or Tier 2, Dotler exits with code `4`).
 
-### Local Key File Store for Headless Linux / WSL (`key_store = "file"`)
+### Disabling OS Keyring (`use_keyring = false`)
 
-On headless Linux servers, WSL, containers, or minimal window managers where no OS keyring daemon is running, you can explicitly opt in to a local `0600` key file in `~/.config/dotler/config.toml`:
-
-```toml
-key_store = "file"
-```
-
-- Dotler stores `vault_id` slots and the `default` fallback slot atomically in `~/.config/dotler/keys.toml` with owner-only `0600` permissions (symlinks and group/other permissions are strictly rejected with exit code `3`).
-- All vault commands (`vault init`, `vault ls`, `vault from`, `vault rotate password/recovery/key`, `vault recover`) work identically to the OS keyring backend.
-- Dotler **never** silently falls back from `key_store = "keyring"` to a plaintext file on disk—file storage is strictly opt-in.
-
-> **Security Note**: Unlike an OS keyring protected by a login unlock or biometric prompt, a local `0600` key file can be read by any process running under the same OS user account. Prefer `key_store = "keyring"` on desktop systems.
-
-### External Read-Only Password Files (`--password-file`, `DOTLER_PASSPHRASE_FILE`, `password_file`)
-
-For Docker secrets, `systemd LoadCredential`, NixOS (`agenix` / `sops-nix`), or CI pipelines, you can supply a single-line passphrase file without exposing secrets in environment variables:
-
-```sh
-# Per-command override (highest priority)
-dotler --password-file /run/secrets/dotler-pass export -y
-
-# Or via environment variable
-export DOTLER_PASSPHRASE_FILE=~/.secrets/dotler.pass
-dotler import -y
-```
-
-You can also configure a persistent read-only external path in `~/.config/dotler/config.toml`:
+On shared hosts, headless servers, or high-security workstations where you never want passphrases stored in an OS keyring, set `use_keyring = false` in `~/.config/dotler/config.toml`:
 
 ```toml
-password_file = "~/.secrets/dotler.pass"
+use_keyring = false
 ```
 
-Every external password file is strictly validated before reading:
-- **Owner-only permissions (`0600` / `0400`)**: On Unix, any group or other permission bit (`mode & 0o077 != 0`) is rejected with exit code `3` (`chmod 600 <path>`).
-- **Outside dotfile repositories**: Placing a password file inside any registered or active dotfile repository is hard-blocked with exit code `3` to prevent accidental Git commits.
-- **Single-line UTF-8**: Trailing `\r\n`/`\n` is trimmed; empty or multi-line files are rejected.
+When `use_keyring = false`:
 
-### Disabling Persistent Key Storage (`key_store = "none"`)
-
-On shared hosts or high-security workstations where you never want passphrases cached persistently, set `key_store = "none"` (legacy `use_keyring = false` remains fully supported):
-
-```toml
-key_store = "none"
-```
-
-When `key_store = "none"`:
-
-- Dotler **never reads from or writes to** the OS keyring or `~/.config/dotler/keys.toml` across any command.
+- Dotler **never reads from or writes to** the OS keyring across any command (`init`, `vault init`, `vault ls`, `vault from`, `vault rotate`, `vault recover`, `import`, `export`, `tidy`, `git clone`, `git install`).
 - Interactive commands prompt for your passphrase via hidden TTY input (`*`-masked).
-- Non-interactive scripts and CI jobs supply the passphrase via `--password-file`, `--password-stdin`, `DOTLER_PASSPHRASE_FILE`, `config.toml` `password_file`, or `DOTLER_PASSPHRASE`.
+- Non-interactive scripts and CI jobs supply the passphrase via `DOTLER_PASSPHRASE` or `--password-stdin`.
 
 ## 5. Vault Rotation & Mnemonic Recovery
 

@@ -226,16 +226,6 @@ impl EngineError {
             }
             EngineError::Config(_) => "CONFIG_ERROR",
             EngineError::State(_) => "STATE_ERROR",
-            EngineError::Crypto(crate::crypto::CryptoError::Keyring(
-                crate::crypto::keyring::KeyringError::InsecurePasswordFilePermissions { .. }
-                | crate::crypto::keyring::KeyringError::PasswordFileInsideRepo { .. },
-            )) => "SECURITY_BLOCKED",
-            EngineError::Crypto(crate::crypto::CryptoError::Keyring(
-                crate::crypto::keyring::KeyringError::PasswordFileNotFound(_),
-            )) => "PASSWORD_FILE_NOT_FOUND",
-            EngineError::Crypto(crate::crypto::CryptoError::Keyring(
-                crate::crypto::keyring::KeyringError::InvalidPasswordFileFormat { .. },
-            )) => "INVALID_PASSWORD_FILE",
             EngineError::Crypto(_) | EngineError::Vault(_) => "CRYPTO_ERROR",
             EngineError::Lock(_) => "LOCK_ERROR",
             EngineError::Io(_) => "IO_ERROR",
@@ -251,20 +241,18 @@ impl EngineError {
             EngineError::VaultLocked { reason } => {
                 if reason.contains("--mnemonic") {
                     "Pass the 12-word recovery phrase via '--mnemonic \"<12 words>\"', or run in an interactive terminal.".to_string()
-                } else if reason.contains("use_keyring = false")
-                    || reason.contains("key_store = \"none\"")
-                {
+                } else if reason.contains("use_keyring = false") {
                     if reason.contains("--password-stdin") {
-                        "Key storage is disabled (key_store = \"none\" / use_keyring = false). Pass '--password-file', '--password-stdin', or set DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE (or set key_store = \"keyring\" or \"file\" in ~/.config/dotler/config.toml).".to_string()
+                        "OS keyring is disabled (use_keyring = false). Pass '--password-stdin' or set the DOTLER_PASSPHRASE environment variable (or set use_keyring = true in ~/.config/dotler/config.toml).".to_string()
                     } else {
-                        "Key storage is disabled (key_store = \"none\" / use_keyring = false). Pass '--password-file' or set DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE (or set key_store = \"keyring\" or \"file\" in ~/.config/dotler/config.toml).".to_string()
+                        "OS keyring is disabled (use_keyring = false). Set the DOTLER_PASSPHRASE environment variable (or set use_keyring = true in ~/.config/dotler/config.toml).".to_string()
                     }
                 } else if reason.contains("--password-stdin") {
-                    "Provide the passphrase via '--password-file' or '--password-stdin', or run in an interactive terminal.".to_string()
+                    "Pipe the passphrase via '--password-stdin', or run in an interactive terminal.".to_string()
                 } else if reason.contains("not configured") {
                     "Run 'dotler vault init' to initialize a vault in this repository first.".to_string()
                 } else {
-                    "Run 'dotler vault init' to store the passphrase in your configured key_store, pass '--password-file', or set DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE.".to_string()
+                    "Run 'dotler vault init' to store the passphrase in the OS keyring, or set the DOTLER_PASSPHRASE environment variable.".to_string()
                 }
             }
             EngineError::SyncConflict { path, .. } => {
@@ -326,25 +314,6 @@ impl EngineError {
                 "Run 'dotler update' to upgrade dotler to a version that supports this state.db schema.".to_string()
             }
             EngineError::State(e) => format!("Database operation failed: {e}"),
-            EngineError::Crypto(crate::crypto::CryptoError::Keyring(
-                crate::crypto::keyring::KeyringError::InsecurePasswordFilePermissions { path, .. },
-            )) => format!(
-                "Restrict permissions on '{}' to owner-only: run 'chmod 600 {}'.",
-                path.display(),
-                path.display()
-            ),
-            EngineError::Crypto(crate::crypto::CryptoError::Keyring(
-                crate::crypto::keyring::KeyringError::PasswordFileInsideRepo { path },
-            )) => format!(
-                "Move '{}' outside your dotfile repository (e.g. ~/.secrets/dotler.pass) to prevent accidental secret commits.",
-                path.display()
-            ),
-            EngineError::Crypto(crate::crypto::CryptoError::Keyring(
-                crate::crypto::keyring::KeyringError::PasswordFileNotFound(path),
-            )) => format!(
-                "Create '{}' with chmod 600 or update '--password-file' / DOTLER_PASSPHRASE_FILE / config.toml password_file.",
-                path.display()
-            ),
             EngineError::Crypto(e) => format!("Cryptographic operation failed: {e}"),
             EngineError::Vault(crate::crypto::vault::VaultError::VaultIdMismatch {
                 expected,

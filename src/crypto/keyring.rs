@@ -3,14 +3,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use std::path::PathBuf;
-
-pub use crate::crypto::keyfile::{
-    ActiveKeyStore, FileKeyStore, PASSPHRASE_FILE_ENV_VAR, PASSWORD_FILE_MAX_BYTES,
-    read_password_file,
-};
 pub use crate::crypto::passphrase::{
-    PassphraseOptions, PassphraseSource, ResolvedPassphrase, get_password, get_password_for_vault,
+    PassphraseSource, ResolvedPassphrase, get_password, get_password_for_vault,
 };
 
 pub const KEYRING_SERVICE_NAME: &str = "dotler";
@@ -22,10 +16,6 @@ pub enum KeyringError {
     BackendError(String),
     PassphraseRequiredInNonInteractiveMode,
     PromptCancelled,
-    PasswordFileNotFound(PathBuf),
-    InsecurePasswordFilePermissions { path: PathBuf, mode: u32 },
-    PasswordFileInsideRepo { path: PathBuf },
-    InvalidPasswordFileFormat { path: PathBuf, reason: String },
     Io(std::io::Error),
 }
 
@@ -35,25 +25,9 @@ impl std::fmt::Display for KeyringError {
             Self::BackendError(msg) => write!(f, "Keyring backend error: {msg}"),
             Self::PassphraseRequiredInNonInteractiveMode => write!(
                 f,
-                "Passphrase required in non-interactive mode. Register via 'dotler vault init', configure key_store = \"file\", pass '--password-file', or export DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE"
+                "Passphrase required in non-interactive mode. Please register password using 'dotler vault init' or export DOTLER_PASSPHRASE"
             ),
             Self::PromptCancelled => write!(f, "Terminal prompt cancelled or unavailable"),
-            Self::PasswordFileNotFound(path) => {
-                write!(f, "Password file not found: '{}'", path.display())
-            }
-            Self::InsecurePasswordFilePermissions { path, mode } => write!(
-                f,
-                "Password file '{}' has insecure permissions ({mode:04o}); restrict to owner-only (chmod 600)",
-                path.display()
-            ),
-            Self::PasswordFileInsideRepo { path } => write!(
-                f,
-                "Password file '{}' cannot reside inside a dotfile repository",
-                path.display()
-            ),
-            Self::InvalidPasswordFileFormat { path, reason } => {
-                write!(f, "Invalid password file '{}': {reason}", path.display())
-            }
             Self::Io(e) => write!(f, "I/O error: {e}"),
         }
     }
@@ -70,11 +44,8 @@ impl From<std::io::Error> for KeyringError {
 impl KeyringError {
     pub fn exit_code(&self) -> i32 {
         match self {
-            KeyringError::PassphraseRequiredInNonInteractiveMode
-            | KeyringError::PromptCancelled
-            | KeyringError::PasswordFileNotFound(_) => 4,
-            KeyringError::InsecurePasswordFilePermissions { .. }
-            | KeyringError::PasswordFileInsideRepo { .. } => 3,
+            KeyringError::PassphraseRequiredInNonInteractiveMode => 4,
+            KeyringError::PromptCancelled => 4,
             _ => 2,
         }
     }

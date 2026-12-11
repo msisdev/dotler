@@ -1,48 +1,12 @@
-use std::path::PathBuf;
-
 use crate::crypto::SecretString;
-use crate::crypto::keyfile::{ActiveKeyStore, PASSPHRASE_FILE_ENV_VAR, read_password_file};
 use crate::crypto::keyring::{KeyringError, OsKeyring, PASSPHRASE_ENV_VAR};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassphraseSource {
-    CliPasswordFile,
     OsKeyring,
-    KeyFile,
-    StdinPipe,
-    EnvPasswordFile,
-    ConfigPasswordFile,
     EnvVar,
+    StdinPipe,
     TerminalPrompt,
-}
-
-/// Options governing multi-tier passphrase resolution across CLI flags, persistent key stores,
-/// external password files, environment variables, stdin, and interactive prompts.
-#[derive(Debug, Clone)]
-pub struct PassphraseOptions {
-    pub vault_id: Option<String>,
-    pub key_store: ActiveKeyStore,
-    pub cli_password_file: Option<PathBuf>,
-    pub config_password_file: Option<PathBuf>,
-    pub repo_roots: Vec<PathBuf>,
-    pub is_interactive: bool,
-    pub stdin_passphrase: Option<String>,
-    pub prompt_message: Option<String>,
-}
-
-impl Default for PassphraseOptions {
-    fn default() -> Self {
-        Self {
-            vault_id: None,
-            key_store: ActiveKeyStore::Keyring,
-            cli_password_file: None,
-            config_password_file: None,
-            repo_roots: Vec::new(),
-            is_interactive: false,
-            stdin_passphrase: None,
-            prompt_message: None,
-        }
-    }
 }
 
 pub struct ResolvedPassphrase {
@@ -72,76 +36,24 @@ impl OsKeyring {
         is_interactive: bool,
         stdin_passphrase: Option<&str>,
     ) -> Result<ResolvedPassphrase, KeyringError> {
-        let opts = PassphraseOptions {
-            vault_id: vault_id.map(str::to_string),
-            key_store: ActiveKeyStore::Keyring,
-            cli_password_file: None,
-            config_password_file: None,
-            repo_roots: Vec::new(),
-            is_interactive,
-            stdin_passphrase: stdin_passphrase.map(str::to_string),
-            prompt_message: None,
-        };
-        Self::resolve_with_options(&opts)
-    }
-
-    /// Resolves a passphrase following the strict priority order:
-    /// 0. Explicit CLI `--password-file`
-    /// 1. Active local key store (`key_store = "keyring"` or `"file"`): `<vault_id>` then `"default"`
-    /// 2. `stdin_passphrase` -> `DOTLER_PASSPHRASE_FILE` -> `config.toml password_file` -> `DOTLER_PASSPHRASE`
-    /// 3. Interactive TTY prompt
-    pub fn resolve_with_options(
-        opts: &PassphraseOptions,
-    ) -> Result<ResolvedPassphrase, KeyringError> {
-        // Tier 0: Explicit CLI --password-file override
-        if let Some(ref cli_file) = opts.cli_password_file {
-            let secret = read_password_file(cli_file, &opts.repo_roots)?;
+        // Tier 1: Vault-specific OS Keyring slot, then default fallback slot
+        if let Some(vid) = vault_id.map(str::trim).filter(|s| !s.is_empty())
+            && let Ok(Some(secret)) = Self::get_for_vault(vid)
+        {
             return Ok(ResolvedPassphrase {
                 secret,
-                source: PassphraseSource::CliPasswordFile,
+                source: PassphraseSource::OsKeyring,
+            });
+        }
+        if let Ok(Some(secret)) = Self::get() {
+            return Ok(ResolvedPassphrase {
+                secret,
+                source: PassphraseSource::OsKeyring,
             });
         }
 
-        // Tier 1: Active persistent local key store (OS Keyring or 0600 local key file)
-        if opts.key_store.is_enabled() {
-            let store_source = match opts.key_store {
-                ActiveKeyStore::Keyring => PassphraseSource::OsKeyring,
-                ActiveKeyStore::File(_) => PassphraseSource::KeyFile,
-                ActiveKeyStore::None => unreachable!(),
-            };
-            if let Some(vid) = opts
-                .vault_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                match opts.key_store.get_for_vault(vid) {
-                    Ok(Some(secret)) => {
-                        return Ok(ResolvedPassphrase {
-                            secret,
-                            source: store_source,
-                        });
-                    }
-                    Ok(None) => {}
-                    Err(e) if matches!(opts.key_store, ActiveKeyStore::File(_)) => return Err(e),
-                    Err(_) => {}
-                }
-            }
-            match opts.key_store.get() {
-                Ok(Some(secret)) => {
-                    return Ok(ResolvedPassphrase {
-                        secret,
-                        source: store_source,
-                    });
-                }
-                Ok(None) => {}
-                Err(e) if matches!(opts.key_store, ActiveKeyStore::File(_)) => return Err(e),
-                Err(_) => {}
-            }
-        }
-
-        // Tier 2: Stdin pipe, DOTLER_PASSPHRASE_FILE, config password_file, or DOTLER_PASSPHRASE
-        if let Some(ref pass) = opts.stdin_passphrase {
+        // Tier 2: Stdin pipe or Environment variable
+        if let Some(pass) = stdin_passphrase {
             let trimmed = pass.trim_end_matches(['\r', '\n']);
             if !trimmed.is_empty() {
                 return Ok(ResolvedPassphrase {
@@ -149,25 +61,6 @@ impl OsKeyring {
                     source: PassphraseSource::StdinPipe,
                 });
             }
-        }
-
-        if let Ok(env_file) = std::env::var(PASSPHRASE_FILE_ENV_VAR) {
-            let trimmed = env_file.trim();
-            if !trimmed.is_empty() {
-                let secret = read_password_file(std::path::Path::new(trimmed), &opts.repo_roots)?;
-                return Ok(ResolvedPassphrase {
-                    secret,
-                    source: PassphraseSource::EnvPasswordFile,
-                });
-            }
-        }
-
-        if let Some(ref cfg_file) = opts.config_password_file {
-            let secret = read_password_file(cfg_file, &opts.repo_roots)?;
-            return Ok(ResolvedPassphrase {
-                secret,
-                source: PassphraseSource::ConfigPasswordFile,
-            });
         }
 
         if let Ok(env_pass) = std::env::var(PASSPHRASE_ENV_VAR) {
@@ -181,15 +74,11 @@ impl OsKeyring {
         }
 
         // Tier 3: TTY prompt (only in interactive mode)
-        if !opts.is_interactive {
+        if !is_interactive {
             return Err(KeyringError::PassphraseRequiredInNonInteractiveMode);
         }
 
-        let prompt = opts
-            .prompt_message
-            .as_deref()
-            .unwrap_or("Enter dotler vault passphrase: ");
-        Self::prompt_passphrase_with_message(prompt)
+        Self::prompt_passphrase_with_message("Enter dotler vault passphrase: ")
     }
 
     /// Prompts the user on the interactive terminal with echo disabled across Unix and Windows.
@@ -537,82 +426,5 @@ mod tests {
                 PromptAction::Cancel
             );
         }
-    }
-
-    #[test]
-    fn test_resolve_with_options_full_priority_cascade() {
-        let _guard = MockKeyringGuard::new();
-        let dir = tempfile::tempdir().unwrap();
-        let cli_file = dir.path().join("cli.pass");
-        let env_file = dir.path().join("env.pass");
-        let cfg_file = dir.path().join("cfg.pass");
-        let keys_file = dir.path().join("keys.toml");
-        std::fs::write(&cli_file, "cli-file-pw\n").unwrap();
-        std::fs::write(&env_file, "env-file-pw\n").unwrap();
-        std::fs::write(&cfg_file, "cfg-file-pw\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            for p in [&cli_file, &env_file, &cfg_file] {
-                std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600)).unwrap();
-            }
-        }
-
-        let store = crate::crypto::keyfile::FileKeyStore::new(keys_file.clone());
-        store
-            .set_with_fallback(
-                Some("vid-1"),
-                &SecretString::new("keyfile-slot-pw".to_string()),
-            )
-            .unwrap();
-
-        // Tier 0: CLI --password-file overrides FileKeyStore
-        let t0 = OsKeyring::resolve_with_options(&PassphraseOptions {
-            vault_id: Some("vid-1".to_string()),
-            key_store: ActiveKeyStore::File(keys_file.clone()),
-            cli_password_file: Some(cli_file.clone()),
-            config_password_file: Some(cfg_file.clone()),
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(t0.source, PassphraseSource::CliPasswordFile);
-        assert_eq!(t0.secret.expose_secret(), "cli-file-pw");
-
-        // Tier 1: FileKeyStore wins over stdin, env file, config file, and env var
-        let t1 = OsKeyring::resolve_with_options(&PassphraseOptions {
-            vault_id: Some("vid-1".to_string()),
-            key_store: ActiveKeyStore::File(keys_file),
-            config_password_file: Some(cfg_file.clone()),
-            stdin_passphrase: Some("stdin-pw".to_string()),
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(t1.source, PassphraseSource::KeyFile);
-        assert_eq!(t1.secret.expose_secret(), "keyfile-slot-pw");
-
-        // Tier 2: EnvPasswordFile > ConfigPasswordFile when key_store is None
-        unsafe {
-            std::env::set_var(PASSPHRASE_FILE_ENV_VAR, &env_file);
-        }
-        let t2_env = OsKeyring::resolve_with_options(&PassphraseOptions {
-            key_store: ActiveKeyStore::None,
-            config_password_file: Some(cfg_file.clone()),
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(t2_env.source, PassphraseSource::EnvPasswordFile);
-        assert_eq!(t2_env.secret.expose_secret(), "env-file-pw");
-        unsafe {
-            std::env::remove_var(PASSPHRASE_FILE_ENV_VAR);
-        }
-
-        let t2_cfg = OsKeyring::resolve_with_options(&PassphraseOptions {
-            key_store: ActiveKeyStore::None,
-            config_password_file: Some(cfg_file),
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(t2_cfg.source, PassphraseSource::ConfigPasswordFile);
-        assert_eq!(t2_cfg.secret.expose_secret(), "cfg-file-pw");
     }
 }

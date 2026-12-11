@@ -13,6 +13,7 @@ use crate::config::local::{LOCAL_CONFIG_FILE, expand_tilde, get_local_config};
 use crate::config::repo::OsInfo;
 use crate::config::state::{DOTLER_LOCK_PATH, DotlerLockGuard, get_lock};
 use crate::core::context::CoreContext;
+use crate::crypto::keyring::OsKeyring;
 use crate::engine::check::{run_check, run_status};
 use crate::engine::observer::NoopObserver;
 use crate::engine::remote::run_git_ls;
@@ -327,20 +328,8 @@ fn dispatch_tool(
                 .resolve_repo()
                 .ok()
                 .and_then(|ctx| ctx.repo_config.vault.map(|v| v.vault_id));
-            let store = crate::crypto::ActiveKeyStore::from_local_config(local_cfg);
-            let repo_roots = local_cfg.repo_roots();
-            let pw_file_ready = std::env::var(crate::crypto::PASSPHRASE_FILE_ENV_VAR)
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-                .is_some_and(|p| {
-                    crate::crypto::read_password_file(std::path::Path::new(p.trim()), &repo_roots)
-                        .is_ok()
-                })
-                || local_cfg.password_file.as_deref().is_some_and(|p| {
-                    crate::crypto::read_password_file(std::path::Path::new(p), &repo_roots).is_ok()
-                });
             let keyring_ready =
-                store.is_ready_for_vault(active_vault_id.as_deref()) || pw_file_ready;
+                local_cfg.use_keyring && OsKeyring::is_ready_for_vault(active_vault_id.as_deref());
             let briefing_text = render_briefing(local_cfg, &os_info, keyring_ready);
             Ok(ToolCallResult {
                 content: vec![ToolContent {

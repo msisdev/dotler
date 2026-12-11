@@ -6,13 +6,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::local::{KeyStore, LocalConfig, WalkDir, resolve_repo_path_with_cwd};
+use crate::config::local::{LocalConfig, WalkDir, resolve_repo_path_with_cwd};
 use crate::config::repo::{
     RepoConfig, VaultConfig, parse_selection_rules, rules_have_effective_encryption,
     update_vault_manifest_section,
 };
 use crate::config::state::write_file_safe;
-use crate::crypto::keyfile::{ActiveKeyStore, PASSPHRASE_FILE_ENV_VAR, read_password_file};
 use crate::crypto::keyring::{OsKeyring, PASSPHRASE_ENV_VAR};
 use crate::crypto::vault::{
     CONTENT_ENC_SUFFIX, EncryptedFile, FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIX, VaultKey,
@@ -266,40 +265,6 @@ pub fn unlock_vault_if_needed_with_prompt(
     required: bool,
     prompt_prefix: Option<&str>,
 ) -> Result<Option<VaultKey>, EngineError> {
-    let local_cfg = LocalConfig {
-        key_store: if use_keyring {
-            KeyStore::Keyring
-        } else {
-            KeyStore::None
-        },
-        use_keyring,
-        ..Default::default()
-    };
-    unlock_vault_with_options(
-        repo_cfg,
-        &local_cfg,
-        None,
-        &[],
-        is_interactive,
-        required,
-        prompt_prefix,
-    )
-}
-
-/// Conditionally unlocks the repository [`VaultKey`] using the full priority cascade:
-/// 0. Explicit CLI `--password-file`
-/// 1. Persistent local key store (`key_store = "keyring"` or `"file"`): `<vault_id>` then `"default"`
-/// 2. `DOTLER_PASSPHRASE_FILE` -> `config.toml password_file` -> `DOTLER_PASSPHRASE`
-/// 3. Interactive TTY prompt (caching back into active `key_store` on success)
-pub fn unlock_vault_with_options(
-    repo_cfg: &RepoConfig,
-    local_cfg: &LocalConfig,
-    cli_password_file: Option<&Path>,
-    extra_repo_roots: &[PathBuf],
-    is_interactive: bool,
-    required: bool,
-    prompt_prefix: Option<&str>,
-) -> Result<Option<VaultKey>, EngineError> {
     let Some(vault_cfg) = repo_cfg.vault.as_ref() else {
         if required {
             return Err(EngineError::Config(
@@ -310,83 +275,7 @@ pub fn unlock_vault_with_options(
     };
 
     let slot = VaultSlot::from_base64(&vault_cfg.password_slot)?;
-    let mut repo_roots = local_cfg.repo_roots();
-    for root in extra_repo_roots {
-        if !repo_roots.contains(root) {
-            repo_roots.push(root.clone());
-        }
-    }
 
-    // Tier 0: Explicit CLI --password-file override (hard-fail on read/security/auth error)
-    if let Some(pw_file) = cli_password_file {
-        let secret = read_password_file(pw_file, &repo_roots)
-            .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
-        let key = slot.unwrap(&secret, Some(&vault_cfg.vault_id))?;
-        return Ok(Some(key));
-    }
-
-    // Tier 1: Active persistent local key store (OS Keyring or 0600 local key file)
-    let store = ActiveKeyStore::from_local_config(local_cfg);
-    let vault_store_secret = if store.is_enabled() && !vault_cfg.vault_id.trim().is_empty() {
-        match store.get_for_vault(&vault_cfg.vault_id) {
-            Ok(opt) => opt,
-            Err(e) if matches!(store, ActiveKeyStore::File(_)) => {
-                return Err(EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)));
-            }
-            Err(_) => None,
-        }
-    } else {
-        None
-    };
-    if let Some(ref sec) = vault_store_secret
-        && let Ok(key) = slot.unwrap(sec, Some(&vault_cfg.vault_id))
-    {
-        return Ok(Some(key));
-    }
-
-    let default_store_secret = if store.is_enabled() {
-        match store.get() {
-            Ok(opt) => opt,
-            Err(e) if matches!(store, ActiveKeyStore::File(_)) => {
-                return Err(EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)));
-            }
-            Err(_) => None,
-        }
-    } else {
-        None
-    };
-    if let Some(ref sec) = default_store_secret
-        && let Ok(key) = slot.unwrap(sec, Some(&vault_cfg.vault_id))
-    {
-        return Ok(Some(key));
-    }
-
-    // Tier 2a: DOTLER_PASSPHRASE_FILE environment variable
-    if let Ok(env_file) = std::env::var(PASSPHRASE_FILE_ENV_VAR) {
-        let trimmed = env_file.trim();
-        if !trimmed.is_empty() {
-            let secret = read_password_file(Path::new(trimmed), &repo_roots)
-                .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
-            match slot.unwrap(&secret, Some(&vault_cfg.vault_id)) {
-                Ok(key) => return Ok(Some(key)),
-                Err(e) if !is_interactive && required => return Err(EngineError::Vault(e)),
-                Err(_) => {}
-            }
-        }
-    }
-
-    // Tier 2b: Configured password_file in ~/.config/dotler/config.toml
-    if let Some(ref cfg_pw_file) = local_cfg.password_file {
-        let secret = read_password_file(Path::new(cfg_pw_file), &repo_roots)
-            .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
-        match slot.unwrap(&secret, Some(&vault_cfg.vault_id)) {
-            Ok(key) => return Ok(Some(key)),
-            Err(e) if !is_interactive && required => return Err(EngineError::Vault(e)),
-            Err(_) => {}
-        }
-    }
-
-    // Tier 2c: DOTLER_PASSPHRASE environment variable
     if let Ok(env_pass) = std::env::var(PASSPHRASE_ENV_VAR) {
         let trimmed = env_pass.trim_end_matches(['\r', '\n']);
         if !trimmed.is_empty() {
@@ -399,21 +288,37 @@ pub fn unlock_vault_with_options(
         }
     }
 
+    let vault_keyring_secret = if use_keyring && !vault_cfg.vault_id.trim().is_empty() {
+        OsKeyring::get_for_vault(&vault_cfg.vault_id).ok().flatten()
+    } else {
+        None
+    };
+    if let Some(ref sec) = vault_keyring_secret
+        && let Ok(key) = slot.unwrap(sec, Some(&vault_cfg.vault_id))
+    {
+        return Ok(Some(key));
+    }
+
+    let default_keyring_secret = if use_keyring {
+        OsKeyring::get().ok().flatten()
+    } else {
+        None
+    };
+    if let Some(ref sec) = default_keyring_secret
+        && let Ok(key) = slot.unwrap(sec, Some(&vault_cfg.vault_id))
+    {
+        return Ok(Some(key));
+    }
+
     if !required {
         return Ok(None);
     }
 
     if !is_interactive {
-        let reason = match store {
-            ActiveKeyStore::Keyring => {
-                "Passphrase required in non-interactive mode. Run 'dotler vault init', pass '--password-file', or export DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE.".to_string()
-            }
-            ActiveKeyStore::File(_) => {
-                "Passphrase required in non-interactive mode (key_store = \"file\"). Run 'dotler vault init', pass '--password-file', or export DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE.".to_string()
-            }
-            ActiveKeyStore::None => {
-                "Passphrase required in non-interactive mode (key storage is disabled via key_store = \"none\" / use_keyring = false). Pass '--password-file' or export DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE.".to_string()
-            }
+        let reason = if use_keyring {
+            "Passphrase required in non-interactive mode. Run 'dotler vault init' or export DOTLER_PASSPHRASE.".to_string()
+        } else {
+            "Passphrase required in non-interactive mode (OS keyring is disabled via use_keyring = false). Export DOTLER_PASSPHRASE.".to_string()
         };
         return Err(EngineError::VaultLocked { reason });
     }
@@ -432,8 +337,8 @@ pub fn unlock_vault_with_options(
         .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
     let key = slot.unwrap(&resolved.secret, Some(&vault_cfg.vault_id))?;
 
-    if store.is_enabled() && vault_store_secret.is_none() {
-        let _ = store.set_with_fallback(Some(&vault_cfg.vault_id), &resolved.secret);
+    if use_keyring && vault_keyring_secret.is_none() {
+        let _ = OsKeyring::set_with_fallback(Some(&vault_cfg.vault_id), &resolved.secret);
     }
 
     Ok(Some(key))
@@ -444,26 +349,6 @@ pub fn rotate_vault_passphrases(
     local_cfg: &LocalConfig,
     requested_label: Option<&str>,
     password_stdin: bool,
-    new_hint: Option<&str>,
-    is_interactive: bool,
-) -> Result<VaultRotateReport, EngineError> {
-    rotate_vault_passphrases_with_password_file(
-        local_cfg,
-        requested_label,
-        password_stdin,
-        None,
-        new_hint,
-        is_interactive,
-    )
-}
-
-/// Rotates vault passphrases across the specified repository or all matching registered repositories,
-/// accepting an optional `--password-file` for the new passphrase.
-pub fn rotate_vault_passphrases_with_password_file(
-    local_cfg: &LocalConfig,
-    requested_label: Option<&str>,
-    password_stdin: bool,
-    cli_password_file: Option<&Path>,
     new_hint: Option<&str>,
     is_interactive: bool,
 ) -> Result<VaultRotateReport, EngineError> {
@@ -524,17 +409,10 @@ pub fn rotate_vault_passphrases_with_password_file(
         });
     }
 
-    let repo_roots = local_cfg.repo_roots();
-    let old_pass = resolve_old_passphrase_for_vaults_with_config(
-        &vault_targets,
-        local_cfg,
-        &repo_roots,
-        is_interactive,
-    )?;
-    let new_pass = read_new_passphrase_with_file(
+    let old_pass =
+        resolve_old_passphrase_for_vaults(&vault_targets, local_cfg.use_keyring, is_interactive)?;
+    let new_pass = read_new_passphrase(
         password_stdin,
-        cli_password_file,
-        &repo_roots,
         false,
         is_interactive,
         "Enter new vault passphrase: ",
@@ -618,14 +496,14 @@ pub fn rotate_vault_passphrases_with_password_file(
     }
 
     let mut keyring_updated = false;
-    let store = ActiveKeyStore::from_local_config(local_cfg);
-    if store.is_enabled() {
+    if local_cfg.use_keyring {
+        use crate::crypto::ExposeSecret;
         for vid in &target_vault_ids {
-            if store.set_for_vault(vid, &new_pass).is_ok() {
+            if OsKeyring::set_for_vault(vid, &new_pass).is_ok() {
                 keyring_updated = true;
             }
         }
-        let existing_default = store.get().ok().flatten();
+        let existing_default = OsKeyring::get().ok().flatten();
         let should_update_default = match existing_default {
             None => true,
             Some(ref sec) => {
@@ -633,7 +511,7 @@ pub fn rotate_vault_passphrases_with_password_file(
                     || sec.expose_secret() == new_pass.expose_secret()
             }
         };
-        if should_update_default && store.set(&new_pass).is_ok() {
+        if should_update_default && OsKeyring::set(&new_pass).is_ok() {
             keyring_updated = true;
         }
     }
@@ -773,32 +651,10 @@ pub fn rotate_vault_recovery(
     password_stdin: bool,
     is_interactive: bool,
 ) -> Result<VaultRotateRecoveryReport, EngineError> {
-    rotate_vault_recovery_with_password_file(
-        local_cfg,
-        requested_label,
-        password_stdin,
-        None,
-        is_interactive,
-    )
-}
-
-/// Rotates the 12-word recovery mnemonic slot, accepting an optional `--password-file`
-/// for authenticating the current passphrase.
-pub fn rotate_vault_recovery_with_password_file(
-    local_cfg: &LocalConfig,
-    requested_label: Option<&str>,
-    password_stdin: bool,
-    cli_password_file: Option<&Path>,
-    is_interactive: bool,
-) -> Result<VaultRotateRecoveryReport, EngineError> {
     let (active, targets, skipped_repos, _) =
         collect_repos_sharing_vault_id(local_cfg, requested_label)?;
 
-    let repo_roots = local_cfg.repo_roots();
-    let current_pass = if let Some(pw_file) = cli_password_file {
-        read_password_file(pw_file, &repo_roots)
-            .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?
-    } else if password_stdin {
+    let current_pass = if password_stdin {
         read_new_passphrase(
             true,
             false,
@@ -811,12 +667,7 @@ pub fn rotate_vault_recovery_with_password_file(
             active.manifest_path.clone(),
             active.vault_cfg.clone(),
         )];
-        resolve_old_passphrase_for_vaults_with_config(
-            &single_target,
-            local_cfg,
-            &repo_roots,
-            is_interactive,
-        )?
+        resolve_old_passphrase_for_vaults(&single_target, local_cfg.use_keyring, is_interactive)?
     };
 
     let (rotated_active_cfg, new_mnemonic) =
@@ -848,12 +699,14 @@ pub fn rotate_vault_recovery_with_password_file(
         rotated_repos.push(label);
     }
 
-    let store = ActiveKeyStore::from_local_config(local_cfg);
-    if store.is_enabled()
+    if local_cfg.use_keyring
         && !target_vid.trim().is_empty()
-        && store.get_for_vault(&target_vid).ok().flatten().is_none()
+        && OsKeyring::get_for_vault(&target_vid)
+            .ok()
+            .flatten()
+            .is_none()
     {
-        let _ = store.set_with_fallback(Some(&target_vid), &current_pass);
+        let _ = OsKeyring::set_with_fallback(Some(&target_vid), &current_pass);
     }
 
     Ok(VaultRotateRecoveryReport {
@@ -867,30 +720,11 @@ pub fn rotate_vault_recovery_with_password_file(
 
 /// Replaces the master `VaultKey` with a newly generated key, re-encrypts all encrypted
 /// artifacts in memory before committing to disk, updates `dotler.toml` across all
-/// target repositories sharing `old_vault_id`, and synchronizes the active key store.
+/// target repositories sharing `old_vault_id`, and synchronizes the OS keyring.
 pub fn rotate_vault_key(
     local_cfg: &LocalConfig,
     requested_label: Option<&str>,
     password_stdin: bool,
-    new_hint: Option<&str>,
-    is_interactive: bool,
-) -> Result<VaultRotateKeyReport, EngineError> {
-    rotate_vault_key_with_password_file(
-        local_cfg,
-        requested_label,
-        password_stdin,
-        None,
-        new_hint,
-        is_interactive,
-    )
-}
-
-/// Replaces the master `VaultKey`, accepting an optional `--password-file` for the new passphrase.
-pub fn rotate_vault_key_with_password_file(
-    local_cfg: &LocalConfig,
-    requested_label: Option<&str>,
-    password_stdin: bool,
-    cli_password_file: Option<&Path>,
     new_hint: Option<&str>,
     is_interactive: bool,
 ) -> Result<VaultRotateKeyReport, EngineError> {
@@ -903,20 +737,13 @@ pub fn rotate_vault_key_with_password_file(
         active.manifest_path.clone(),
         active.vault_cfg.clone(),
     )];
-    let repo_roots = local_cfg.repo_roots();
-    let old_pass = resolve_old_passphrase_for_vaults_with_config(
-        &single_target,
-        local_cfg,
-        &repo_roots,
-        is_interactive,
-    )?;
+    let old_pass =
+        resolve_old_passphrase_for_vaults(&single_target, local_cfg.use_keyring, is_interactive)?;
     let old_pw_slot = VaultSlot::from_base64(&active.vault_cfg.password_slot)?;
     let old_vault_key = old_pw_slot.unwrap(&old_pass, Some(&old_vault_id))?;
 
-    let new_pass = read_new_passphrase_with_file(
+    let new_pass = read_new_passphrase(
         password_stdin,
-        cli_password_file,
-        &repo_roots,
         false,
         is_interactive,
         "Enter new vault passphrase: ",
@@ -976,12 +803,11 @@ pub fn rotate_vault_key_with_password_file(
     }
 
     let mut keyring_updated = false;
-    let store = ActiveKeyStore::from_local_config(local_cfg);
-    if store.is_enabled() {
-        if store.set_for_vault(&new_vault_id, &new_pass).is_ok() {
+    if local_cfg.use_keyring {
+        if OsKeyring::set_for_vault(&new_vault_id, &new_pass).is_ok() {
             keyring_updated = true;
         }
-        let existing_default = store.get().ok().flatten();
+        let existing_default = OsKeyring::get().ok().flatten();
         let should_update_default = match existing_default {
             None => true,
             Some(ref sec) => {
@@ -989,11 +815,11 @@ pub fn rotate_vault_key_with_password_file(
                     || sec.expose_secret() == new_pass.expose_secret()
             }
         };
-        if should_update_default && store.set(&new_pass).is_ok() {
+        if should_update_default && OsKeyring::set(&new_pass).is_ok() {
             keyring_updated = true;
         }
         if !other_repo_uses_old_vid && !old_vault_id.trim().is_empty() {
-            let _ = store.delete_for_vault(&old_vault_id);
+            let _ = OsKeyring::delete_for_vault(&old_vault_id);
         }
     }
 
@@ -1016,27 +842,6 @@ pub fn resolve_old_passphrase_for_vaults(
     use_keyring: bool,
     is_interactive: bool,
 ) -> Result<SecretString, EngineError> {
-    let local_cfg = LocalConfig {
-        key_store: if use_keyring {
-            KeyStore::Keyring
-        } else {
-            KeyStore::None
-        },
-        use_keyring,
-        ..Default::default()
-    };
-    resolve_old_passphrase_for_vaults_with_config(vault_targets, &local_cfg, &[], is_interactive)
-}
-
-/// Resolves the current passphrase matching at least one target vault using the active
-/// `key_store` (`keyring` / `file`), `DOTLER_PASSPHRASE_FILE`, `config.toml password_file`,
-/// `DOTLER_PASSPHRASE`, or interactive prompt.
-pub fn resolve_old_passphrase_for_vaults_with_config(
-    vault_targets: &[(String, PathBuf, VaultConfig)],
-    local_cfg: &LocalConfig,
-    repo_roots: &[PathBuf],
-    is_interactive: bool,
-) -> Result<SecretString, EngineError> {
     let matches_any = |candidate: &SecretString| -> bool {
         vault_targets.iter().any(|(_, _, vcfg)| {
             VaultSlot::from_base64(&vcfg.password_slot)
@@ -1045,49 +850,6 @@ pub fn resolve_old_passphrase_for_vaults_with_config(
                 .is_some()
         })
     };
-
-    let store = ActiveKeyStore::from_local_config(local_cfg);
-    if store.is_enabled() {
-        for (_, _, vcfg) in vault_targets {
-            if !vcfg.vault_id.trim().is_empty() {
-                match store.get_for_vault(&vcfg.vault_id) {
-                    Ok(Some(sec)) if matches_any(&sec) => return Ok(sec),
-                    Ok(_) => {}
-                    Err(e) if matches!(store, ActiveKeyStore::File(_)) => {
-                        return Err(EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)));
-                    }
-                    Err(_) => {}
-                }
-            }
-        }
-        match store.get() {
-            Ok(Some(sec)) if matches_any(&sec) => return Ok(sec),
-            Ok(_) => {}
-            Err(e) if matches!(store, ActiveKeyStore::File(_)) => {
-                return Err(EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)));
-            }
-            Err(_) => {}
-        }
-    }
-
-    if let Ok(env_file) = std::env::var(PASSPHRASE_FILE_ENV_VAR) {
-        let trimmed = env_file.trim();
-        if !trimmed.is_empty() {
-            let secret = read_password_file(Path::new(trimmed), repo_roots)
-                .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
-            if matches_any(&secret) || !is_interactive {
-                return Ok(secret);
-            }
-        }
-    }
-
-    if let Some(ref cfg_pw_file) = local_cfg.password_file {
-        let secret = read_password_file(Path::new(cfg_pw_file), repo_roots)
-            .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)))?;
-        if matches_any(&secret) || !is_interactive {
-            return Ok(secret);
-        }
-    }
 
     if let Ok(env_pass) = std::env::var(PASSPHRASE_ENV_VAR) {
         let trimmed = env_pass.trim_end_matches(['\r', '\n']);
@@ -1099,17 +861,27 @@ pub fn resolve_old_passphrase_for_vaults_with_config(
         }
     }
 
+    if use_keyring {
+        for (_, _, vcfg) in vault_targets {
+            if !vcfg.vault_id.trim().is_empty()
+                && let Ok(Some(sec)) = OsKeyring::get_for_vault(&vcfg.vault_id)
+                && matches_any(&sec)
+            {
+                return Ok(sec);
+            }
+        }
+        if let Ok(Some(sec)) = OsKeyring::get()
+            && matches_any(&sec)
+        {
+            return Ok(sec);
+        }
+    }
+
     if !is_interactive {
-        let reason = match store {
-            ActiveKeyStore::Keyring => {
-                "Current passphrase required in non-interactive mode. Run 'dotler vault init' or export DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE.".to_string()
-            }
-            ActiveKeyStore::File(_) => {
-                "Current passphrase required in non-interactive mode (key_store = \"file\"). Run 'dotler vault init' or export DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE.".to_string()
-            }
-            ActiveKeyStore::None => {
-                "Current passphrase required in non-interactive mode (key storage is disabled via key_store = \"none\" / use_keyring = false). Export DOTLER_PASSPHRASE_FILE or DOTLER_PASSPHRASE.".to_string()
-            }
+        let reason = if use_keyring {
+            "Current passphrase required in non-interactive mode. Run 'dotler vault init' or export DOTLER_PASSPHRASE.".to_string()
+        } else {
+            "Current passphrase required in non-interactive mode (OS keyring is disabled via use_keyring = false). Export DOTLER_PASSPHRASE.".to_string()
         };
         return Err(EngineError::VaultLocked { reason });
     }
@@ -1141,31 +913,6 @@ pub fn read_new_passphrase(
     is_interactive: bool,
     prompt_msg: &str,
 ) -> Result<SecretString, EngineError> {
-    read_new_passphrase_with_file(
-        password_stdin,
-        None,
-        &[],
-        allow_env_var,
-        is_interactive,
-        prompt_msg,
-    )
-}
-
-/// Reads a new passphrase from `--password-file`, `--password-stdin`, optional environment
-/// variables, or interactive prompt.
-pub fn read_new_passphrase_with_file(
-    password_stdin: bool,
-    cli_password_file: Option<&Path>,
-    repo_roots: &[PathBuf],
-    allow_env_var: bool,
-    is_interactive: bool,
-    prompt_msg: &str,
-) -> Result<SecretString, EngineError> {
-    if let Some(pw_file) = cli_password_file {
-        return read_password_file(pw_file, repo_roots)
-            .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)));
-    }
-
     if password_stdin {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
@@ -1180,14 +927,6 @@ pub fn read_new_passphrase_with_file(
         return Ok(SecretString::new(trimmed.to_string()));
     }
 
-    if allow_env_var && let Ok(env_file) = std::env::var(PASSPHRASE_FILE_ENV_VAR) {
-        let trimmed = env_file.trim();
-        if !trimmed.is_empty() {
-            return read_password_file(Path::new(trimmed), repo_roots)
-                .map_err(|e| EngineError::Crypto(crate::crypto::CryptoError::Keyring(e)));
-        }
-    }
-
     if allow_env_var && let Ok(env_pass) = std::env::var(PASSPHRASE_ENV_VAR) {
         let trimmed = env_pass.trim_end_matches(['\r', '\n']);
         if !trimmed.is_empty() {
@@ -1197,9 +936,9 @@ pub fn read_new_passphrase_with_file(
 
     if !is_interactive {
         let reason = if allow_env_var {
-            "Passphrase required in non-interactive mode. Pass '--password-file', '--password-stdin', or export DOTLER_PASSPHRASE_FILE / DOTLER_PASSPHRASE.".to_string()
+            "Passphrase required in non-interactive mode. Pass '--password-stdin' or export DOTLER_PASSPHRASE.".to_string()
         } else {
-            "New passphrase required in non-interactive mode. Pass '--password-file' or '--password-stdin'.".to_string()
+            "New passphrase required in non-interactive mode. Pass '--password-stdin'.".to_string()
         };
         return Err(EngineError::VaultLocked { reason });
     }

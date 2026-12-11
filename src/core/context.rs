@@ -19,7 +19,6 @@ pub struct CoreContext {
     pub repo_override: Option<String>,
     pub device_override: Option<String>,
     pub cwd_override: Option<PathBuf>,
-    pub password_file_override: Option<PathBuf>,
     pub is_interactive: bool,
 }
 
@@ -66,7 +65,6 @@ impl CoreContext {
             repo_override,
             device_override,
             cwd_override: None,
-            password_file_override: None,
             is_interactive,
         }
     }
@@ -75,12 +73,6 @@ impl CoreContext {
     /// and ancestor `dotler.toml` discovery.
     pub fn with_cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
         self.cwd_override = Some(cwd.into());
-        self
-    }
-
-    /// Sets an explicit single-use external password file override (`--password-file`).
-    pub fn with_password_file(mut self, path: Option<PathBuf>) -> Self {
-        self.password_file_override = path;
         self
     }
 

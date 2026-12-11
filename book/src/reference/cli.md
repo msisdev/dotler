@@ -24,10 +24,10 @@ Global flags may be placed before or after any subcommand:
 | :--- | :--- |
 | `dotler init [--label <LABEL>] [-d <DEVICE>] [--repo-path <PATH>] [--password-stdin]` | Initialize `dotler.toml`, register repository/device in `config.toml`, and verify existing vault in OS keyring when `use_keyring = true` |
 | `dotler check [GROUPS...]` | Validate `dotler.toml` / `config.toml` syntax, path security, cross-group collisions, and `.dotler.enc` / `.dotler.fenc` headers |
-| `dotler status [GROUPS...]` | Display 3-way synchronization status across OS paths, repository, and `state.db` |
-| `dotler import [GROUPS...] [-f\|--force] [-y\|--yes] [-a\|--all]` | Collect OS files into the repository and prune locally deleted tracked files |
-| `dotler export [GROUPS...] [-f\|--force] [-y\|--yes] [-a\|--all]` | Deploy repository files to OS paths with atomic writes and conflict protection |
-| `dotler tidy [GROUPS...] [--purge] [-y\|--yes] [-a\|--all]` | Reconcile plain / `.dotler.enc` / `.dotler.fenc` formats, relocate sub-groups, and untrack (or `--purge` delete) orphaned OS files |
+| `dotler status [GROUPS...] [--skip-encrypted]` | Display 3-way synchronization status across OS paths, repository, and `state.db` |
+| `dotler import [GROUPS...] [-f\|--force] [-y\|--yes] [-a\|--all] [--skip-encrypted]` | Collect OS files into the repository and prune locally deleted tracked files |
+| `dotler export [GROUPS...] [-f\|--force] [-y\|--yes] [-a\|--all] [--skip-encrypted]` | Deploy repository files to OS paths with atomic writes and conflict protection |
+| `dotler tidy [GROUPS...] [--purge] [-y\|--yes] [-a\|--all] [--skip-encrypted]` | Reconcile plain / `.dotler.enc` / `.dotler.fenc` formats, relocate sub-groups, and untrack (or `--purge` delete) orphaned OS files |
 
 > Passing a parent group name (e.g., `vault`) to `check`, `status`, `import`, `export`, `tidy`, `git clone`, `git install`, or `git uninstall` automatically matches `vault` and all `vault.*` dotted sub-groups.
 

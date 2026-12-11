@@ -92,7 +92,7 @@ config tpl
 
 - `enc` / `enc=cont` (Content Encryption): Stores `<group>/<rel_path>.dotler.enc` in the repository while keeping relative paths readable.
 - `enc=full` (Full Path + Content Encryption): Stores `<group>/<32-hex>.dotler.fenc` flattened at the group root with a keyed `BLAKE3` filename token bound via `XChaCha20-Poly1305` AAD and the original relative path encrypted inside the payload. Prefer wildcard or directory rules such as `* enc=full` or `*.pem enc=full` so literal filenames do not appear in `dotler.toml` (`dotler check` warns if a literal filename is written directly with `enc=full`).
-- `dotler import` & `dotler export`: Automatically encrypt and decrypt `.dotler.enc` and `.dotler.fenc` files (restoring original nested subdirectories on `export`).
+- `dotler import` & `dotler export`: Automatically encrypt and decrypt `.dotler.enc` and `.dotler.fenc` files (restoring original nested subdirectories on `export`). Filtering to plaintext-only groups (e.g., `dotler export nvim`) skips vault unlocking automatically, and passing `--skip-encrypted` on `status`, `import`, `export`, or `tidy` operates exclusively on plaintext targets without unlocking the vault or touching encrypted files.
 - `dotler tidy`: Converts existing repository files in place across plaintext, `.dotler.enc`, and `.dotler.fenc` whenever selection rules change (and automatically migrates legacy `.enc` / `.fenc` archives whose header matches `vault_id`), pruning empty subdirectories automatically.
 
 ### Project-Local File Encryption (`.` / `./...`)

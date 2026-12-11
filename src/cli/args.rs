@@ -213,6 +213,12 @@ pub struct CheckArgs {
 pub struct StatusArgs {
     #[arg(help = "Positional group names to inspect")]
     pub groups: Vec<String>,
+
+    #[arg(
+        long = "skip-encrypted",
+        help = "Skip encrypted files and vault unlocking, showing only plaintext targets"
+    )]
+    pub skip_encrypted: bool,
 }
 
 #[derive(Args, Debug, Clone, PartialEq, Eq, Default)]
@@ -228,6 +234,12 @@ pub struct ImportArgs {
 
     #[arg(short = 'a', long = "all", help = "Show all files in preview")]
     pub all: bool,
+
+    #[arg(
+        long = "skip-encrypted",
+        help = "Skip encrypted files and vault unlocking, importing only plaintext targets"
+    )]
+    pub skip_encrypted: bool,
 }
 
 impl ImportArgs {
@@ -249,6 +261,12 @@ pub struct ExportArgs {
 
     #[arg(short = 'a', long = "all", help = "Show all files in preview")]
     pub all: bool,
+
+    #[arg(
+        long = "skip-encrypted",
+        help = "Skip encrypted files and vault unlocking, exporting only plaintext targets"
+    )]
+    pub skip_encrypted: bool,
 }
 
 impl ExportArgs {
@@ -270,6 +288,12 @@ pub struct TidyArgs {
 
     #[arg(short = 'a', long = "all", help = "Show all files in preview")]
     pub all: bool,
+
+    #[arg(
+        long = "skip-encrypted",
+        help = "Skip encrypted files and vault unlocking, tidying only plaintext targets"
+    )]
+    pub skip_encrypted: bool,
 }
 
 impl TidyArgs {
@@ -680,5 +704,22 @@ mod tests {
         assert!(
             Cli::try_parse_from(["dotler", "vault", "rotate", "recovery", "--hint", "x"]).is_err()
         );
+    }
+
+    #[test]
+    fn test_parse_skip_encrypted_flag() {
+        let status = Cli::try_parse_from(["dotler", "status", "--skip-encrypted"]).unwrap();
+        assert!(matches!(status.command, Command::Status(a) if a.skip_encrypted));
+
+        let imp = Cli::try_parse_from(["dotler", "import", "shell", "--skip-encrypted"]).unwrap();
+        assert!(
+            matches!(imp.command, Command::Import(a) if a.skip_encrypted && a.groups == vec!["shell"])
+        );
+
+        let exp = Cli::try_parse_from(["dotler", "export", "--skip-encrypted"]).unwrap();
+        assert!(matches!(exp.command, Command::Export(a) if a.skip_encrypted));
+
+        let tidy = Cli::try_parse_from(["dotler", "tidy", "--skip-encrypted", "--purge"]).unwrap();
+        assert!(matches!(tidy.command, Command::Tidy(a) if a.skip_encrypted && a.purge));
     }
 }

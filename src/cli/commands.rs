@@ -150,7 +150,8 @@ fn handle_status<W: Write>(
     stdout: &mut W,
     lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
-    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
+    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive)
+        .with_skip_encrypted(args.skip_encrypted);
     let plans = if args.groups.is_empty() {
         run_status(&ctx, None, lock)?
     } else {
@@ -176,7 +177,8 @@ fn handle_import<W: Write>(
     stdout: &mut W,
     lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
-    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
+    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive)
+        .with_skip_encrypted(args.skip_encrypted);
     let groups = args.resolved_groups();
     let dry_run = cli.dry_run;
     execute_with_observer(
@@ -198,7 +200,8 @@ fn handle_export<W: Write>(
     stdout: &mut W,
     lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
-    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
+    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive)
+        .with_skip_encrypted(args.skip_encrypted);
     let groups = args.resolved_groups();
     let dry_run = cli.dry_run;
     execute_with_observer(
@@ -220,7 +223,8 @@ fn handle_tidy<W: Write>(
     stdout: &mut W,
     lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
-    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive);
+    let ctx = CoreContext::new(cli.repo.clone(), cli.device.clone(), is_interactive)
+        .with_skip_encrypted(args.skip_encrypted);
     let groups = args.resolved_groups();
     let policy = if args.purge {
         TidyOrphanPolicy::PurgeFromOs

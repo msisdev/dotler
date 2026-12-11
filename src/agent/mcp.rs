@@ -1,8 +1,9 @@
 //! Model Context Protocol (MCP) JSON-RPC 2.0 stdio server implementation.
 //!
-//! Provides a stateless, idle-zero-lock stdio server exposing 7 dotfile management tools.
+//! Provides a stateless, idle-zero-lock stdio server exposing 8 dotfile management tools.
 
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,6 +14,7 @@ use crate::config::local::{LOCAL_CONFIG_FILE, expand_tilde, get_local_config};
 use crate::config::repo::OsInfo;
 use crate::config::state::{DOTLER_LOCK_PATH, DotlerLockGuard, get_lock};
 use crate::core::context::CoreContext;
+use crate::core::vault_loader::collect_vault_ls_report;
 use crate::crypto::keyring::OsKeyring;
 use crate::engine::check::{run_check, run_status};
 use crate::engine::observer::NoopObserver;
@@ -75,7 +77,7 @@ pub struct ToolCallResult {
     pub is_error: bool,
 }
 
-/// Returns the schema definitions for all 7 exposed MCP tools.
+/// Returns the schema definitions for all 8 exposed MCP tools.
 pub fn list_tools() -> Vec<McpToolDefinition> {
     vec![
         McpToolDefinition {
@@ -83,18 +85,21 @@ pub fn list_tools() -> Vec<McpToolDefinition> {
             description: "Retrieve comprehensive agent briefing including dotler.toml syntax, selection rules (enc, tpl), device profile, and security guardrails.".to_string(),
             input_schema: json!({
                 "type": "object",
-                "properties": {},
+                "properties": {
+                    "cwd": { "type": "string", "description": "Optional working directory path for ancestor dotler.toml discovery" }
+                },
                 "additionalProperties": false
             }),
         },
         McpToolDefinition {
             name: "dotler_check".to_string(),
-            description: "Statically validate dotler.toml and config.toml manifests, path security rules (~/ prefix, no ..), and cross-group collisions.".to_string(),
+            description: "Statically validate dotler.toml and config.toml manifests, path security rules (~/ and . prefixes, no ..), cross-group collisions, and non-fatal warnings.".to_string(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "repo": { "type": "string", "description": "Repository label (defaults to configured default_repo)" },
-                    "group": { "type": "string", "description": "Optional group name filter" }
+                    "repo": { "type": "string", "description": "Repository label (defaults to ancestor dotler.toml or default_repo)" },
+                    "group": { "type": "string", "description": "Optional group name filter" },
+                    "cwd": { "type": "string", "description": "Optional working directory path for resolving '.' groups and ancestor dotler.toml" }
                 },
                 "additionalProperties": false
             }),
@@ -105,8 +110,10 @@ pub fn list_tools() -> Vec<McpToolDefinition> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "repo": { "type": "string", "description": "Repository label (defaults to default_repo)" },
-                    "group": { "type": "string", "description": "Optional group name filter" }
+                    "repo": { "type": "string", "description": "Repository label (defaults to ancestor dotler.toml or default_repo)" },
+                    "group": { "type": "string", "description": "Optional group name filter" },
+                    "cwd": { "type": "string", "description": "Optional working directory path for resolving '.' groups and ancestor dotler.toml" },
+                    "skip_encrypted": { "type": "boolean", "description": "Skip encrypted files and vault unlocking, returning only plaintext targets" }
                 },
                 "additionalProperties": false
             }),
@@ -117,9 +124,11 @@ pub fn list_tools() -> Vec<McpToolDefinition> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "repo": { "type": "string", "description": "Repository label (defaults to default_repo)" },
+                    "repo": { "type": "string", "description": "Repository label (defaults to ancestor dotler.toml or default_repo)" },
                     "groups": { "type": "array", "items": { "type": "string" }, "description": "Optional group name filters" },
-                    "dry_run": { "type": "boolean", "description": "Simulate collection without modifying repository or database" }
+                    "cwd": { "type": "string", "description": "Optional working directory path for resolving '.' groups and ancestor dotler.toml" },
+                    "dry_run": { "type": "boolean", "description": "Simulate collection without modifying repository or database" },
+                    "skip_encrypted": { "type": "boolean", "description": "Skip encrypted files and vault unlocking, importing only plaintext targets" }
                 },
                 "additionalProperties": false
             }),
@@ -130,10 +139,12 @@ pub fn list_tools() -> Vec<McpToolDefinition> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "repo": { "type": "string", "description": "Repository label (defaults to default_repo)" },
+                    "repo": { "type": "string", "description": "Repository label (defaults to ancestor dotler.toml or default_repo)" },
                     "groups": { "type": "array", "items": { "type": "string" }, "description": "Optional group name filters" },
+                    "cwd": { "type": "string", "description": "Optional working directory path for resolving '.' groups and ancestor dotler.toml" },
                     "force": { "type": "boolean", "description": "Overwrite locally modified files" },
-                    "dry_run": { "type": "boolean", "description": "Simulate deployment without modifying target files or database" }
+                    "dry_run": { "type": "boolean", "description": "Simulate deployment without modifying target files or database" },
+                    "skip_encrypted": { "type": "boolean", "description": "Skip encrypted files and vault unlocking, exporting only plaintext targets" }
                 },
                 "additionalProperties": false
             }),
@@ -144,10 +155,12 @@ pub fn list_tools() -> Vec<McpToolDefinition> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "repo": { "type": "string", "description": "Repository label (defaults to default_repo)" },
+                    "repo": { "type": "string", "description": "Repository label (defaults to ancestor dotler.toml or default_repo)" },
                     "groups": { "type": "array", "items": { "type": "string" }, "description": "Optional group name filters" },
+                    "cwd": { "type": "string", "description": "Optional working directory path for resolving '.' groups and ancestor dotler.toml" },
                     "purge": { "type": "boolean", "description": "Permanently delete orphaned files from OS filesystem (defaults to false, keeping OS files intact)" },
-                    "dry_run": { "type": "boolean", "description": "Simulate tidy operations without modifying files" }
+                    "dry_run": { "type": "boolean", "description": "Simulate tidy operations without modifying files" },
+                    "skip_encrypted": { "type": "boolean", "description": "Skip encrypted files and vault unlocking, tidying only plaintext targets" }
                 },
                 "additionalProperties": false
             }),
@@ -162,6 +175,17 @@ pub fn list_tools() -> Vec<McpToolDefinition> {
                     "branch": { "type": "string", "description": "Optional branch name" }
                 },
                 "required": ["url"],
+                "additionalProperties": false
+            }),
+        },
+        McpToolDefinition {
+            name: "dotler_vault_ls".to_string(),
+            description: "Read-only inspection of registered and working-directory repository vaults (vault_id, vault_hint, use_keyring, default_slot_set, and keyring_status) without exposing any secrets.".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "cwd": { "type": "string", "description": "Optional working directory path for ancestor dotler.toml discovery" }
+                },
                 "additionalProperties": false
             }),
         },
@@ -313,6 +337,39 @@ fn execute_tool_with_lock(id: Value, name: &str, args: Value) -> McpResponse {
     }
 }
 
+fn parse_cwd_arg(args: &Value) -> Result<Option<PathBuf>, String> {
+    match args.get("cwd") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Err("Parameter 'cwd' cannot be empty.".to_string());
+            }
+            let path = expand_tilde(trimmed);
+            if !path.is_dir() {
+                return Err(format!(
+                    "Parameter 'cwd' does not point to an existing directory: '{}'.",
+                    path.display()
+                ));
+            }
+            Ok(Some(path))
+        }
+        Some(_) => Err("Parameter 'cwd' must be a string path.".to_string()),
+    }
+}
+
+fn build_mcp_context(
+    repo_arg: Option<String>,
+    cwd_arg: Option<PathBuf>,
+    skip_encrypted: bool,
+) -> CoreContext {
+    let mut ctx = CoreContext::new(repo_arg, None, false).with_skip_encrypted(skip_encrypted);
+    if let Some(cwd) = cwd_arg {
+        ctx = ctx.with_cwd(cwd);
+    }
+    ctx
+}
+
 fn dispatch_tool(
     name: &str,
     args: Value,
@@ -320,14 +377,16 @@ fn dispatch_tool(
 ) -> Result<ToolCallResult, String> {
     match name {
         "dotler_briefing" => {
+            let cwd_arg = parse_cwd_arg(&args)?;
             let local_cfg_res = get_local_config(expand_tilde(LOCAL_CONFIG_FILE));
             let default_cfg = crate::config::local::LocalConfig::default();
             let local_cfg = local_cfg_res.get().unwrap_or(&default_cfg);
             let os_info = OsInfo::detect();
-            let active_vault_id = CoreContext::new(None, None, false)
+            let ctx = build_mcp_context(None, cwd_arg, false);
+            let active_vault_id = ctx
                 .resolve_repo()
                 .ok()
-                .and_then(|ctx| ctx.repo_config.vault.map(|v| v.vault_id));
+                .and_then(|r| r.repo_config.vault.map(|v| v.vault_id));
             let keyring_ready =
                 local_cfg.use_keyring && OsKeyring::is_ready_for_vault(active_vault_id.as_deref());
             let briefing_text = render_briefing(local_cfg, &os_info, keyring_ready);
@@ -343,8 +402,9 @@ fn dispatch_tool(
         "dotler_check" => {
             let repo_arg = args.get("repo").and_then(Value::as_str).map(str::to_string);
             let group_arg = args.get("group").and_then(Value::as_str);
+            let cwd_arg = parse_cwd_arg(&args)?;
 
-            let ctx = CoreContext::new(repo_arg, None, false);
+            let ctx = build_mcp_context(repo_arg, cwd_arg, false);
             let report = run_check(&ctx, group_arg, lock)
                 .map_err(|e| format!("Check failed: {e}\nHint: {}", e.hint()))?;
 
@@ -355,6 +415,7 @@ fn dispatch_tool(
                         "ok": true,
                         "status": report.status,
                         "groups_checked": report.groups_checked,
+                        "warnings": report.warnings,
                         "message": "All manifest syntax, selection rules, and path security constraints validated successfully."
                     })
                     .to_string(),
@@ -366,8 +427,13 @@ fn dispatch_tool(
         "dotler_status" => {
             let repo_arg = args.get("repo").and_then(Value::as_str).map(str::to_string);
             let group_arg = args.get("group").and_then(Value::as_str);
+            let cwd_arg = parse_cwd_arg(&args)?;
+            let skip_encrypted = args
+                .get("skip_encrypted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
 
-            let ctx = CoreContext::new(repo_arg, None, false);
+            let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
             let plans = run_status(&ctx, group_arg, lock)
                 .map_err(|e| format!("Status planning failed: {e}\nHint: {}", e.hint()))?;
 
@@ -386,12 +452,17 @@ fn dispatch_tool(
                 .get("groups")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
+            let cwd_arg = parse_cwd_arg(&args)?;
             let dry_run = args
                 .get("dry_run")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let skip_encrypted = args
+                .get("skip_encrypted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
 
-            let ctx = CoreContext::new(repo_arg, None, false);
+            let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
             let mut obs = NoopObserver;
             let report = run_import(&ctx, &groups, false, dry_run, lock, &mut obs)
                 .map_err(|e| format!("Import failed: {e}\nHint: {}", e.hint()))?;
@@ -411,13 +482,18 @@ fn dispatch_tool(
                 .get("groups")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
+            let cwd_arg = parse_cwd_arg(&args)?;
             let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
             let dry_run = args
                 .get("dry_run")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let skip_encrypted = args
+                .get("skip_encrypted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
 
-            let ctx = CoreContext::new(repo_arg, None, false);
+            let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
             let mut obs = NoopObserver;
             let report = run_export(&ctx, &groups, force, dry_run, lock, &mut obs)
                 .map_err(|e| format!("Export failed: {e}\nHint: {}", e.hint()))?;
@@ -445,17 +521,25 @@ fn dispatch_tool(
                 .unwrap_or_default();
             if let Some(obj) = args.as_object() {
                 for key in obj.keys() {
-                    if !matches!(key.as_str(), "repo" | "groups" | "purge" | "dry_run") {
+                    if !matches!(
+                        key.as_str(),
+                        "repo" | "groups" | "cwd" | "purge" | "dry_run" | "skip_encrypted"
+                    ) {
                         return Err(format!(
-                            "Unknown argument '{key}' for dotler_tidy. Allowed arguments: repo, groups, purge, dry_run."
+                            "Unknown argument '{key}' for dotler_tidy. Allowed arguments: repo, groups, cwd, purge, dry_run, skip_encrypted."
                         ));
                     }
                 }
             }
 
+            let cwd_arg = parse_cwd_arg(&args)?;
             let purge = args.get("purge").and_then(Value::as_bool).unwrap_or(false);
             let dry_run = args
                 .get("dry_run")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let skip_encrypted = args
+                .get("skip_encrypted")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
 
@@ -466,7 +550,7 @@ fn dispatch_tool(
                 TidyOrphanPolicy::KeepOnOs
             };
 
-            let ctx = CoreContext::new(repo_arg, None, false);
+            let ctx = build_mcp_context(repo_arg, cwd_arg, skip_encrypted);
             let mut obs = NoopObserver;
             let report = run_tidy(&ctx, &group_filters, policy, dry_run, lock, &mut obs)
                 .map_err(|e| format!("Tidy failed: {e}\nHint: {}", e.hint()))?;
@@ -499,6 +583,22 @@ fn dispatch_tool(
             })
         }
 
+        "dotler_vault_ls" => {
+            let cwd_arg = parse_cwd_arg(&args)?;
+            let local_cfg_res = get_local_config(expand_tilde(LOCAL_CONFIG_FILE));
+            let default_cfg = crate::config::local::LocalConfig::default();
+            let local_cfg = local_cfg_res.get().unwrap_or(&default_cfg);
+            let report = collect_vault_ls_report(local_cfg, cwd_arg.as_deref());
+
+            Ok(ToolCallResult {
+                content: vec![ToolContent {
+                    r#type: "text".to_string(),
+                    text: serde_json::to_string_pretty(&report).unwrap_or_default(),
+                }],
+                is_error: false,
+            })
+        }
+
         unknown => Err(format!("Unknown tool: {unknown}")),
     }
 }
@@ -511,7 +611,7 @@ mod tests {
     #[test]
     fn test_list_tools_schema_zero_secrets() {
         let tools = list_tools();
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 8);
 
         for tool in tools {
             let schema = serde_json::to_string(&tool.input_schema)
@@ -546,6 +646,6 @@ mod tests {
         assert_eq!(resp2["jsonrpc"], "2.0");
         assert_eq!(resp2["id"], 2);
         let tools = resp2["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 8);
     }
 }

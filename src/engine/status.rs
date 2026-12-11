@@ -18,7 +18,7 @@ use crate::config::repo::{
 use crate::config::state::{DotlerLockGuard, TMP_FILE_PREFIX};
 use crate::core::context::CoreContext;
 use crate::core::vault_loader::{
-    has_encrypted_repo_files, has_encrypted_rules, unlock_vault_if_needed,
+    has_encrypted_repo_files_for_groups, has_encrypted_rules_for_groups, unlock_vault_if_needed,
 };
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
@@ -71,14 +71,26 @@ pub fn run_status(
     let resolved = ctx.resolve_repo()?;
     let state_db = ctx.state_db.get()?;
 
-    let has_enc = has_encrypted_rules(&resolved.repo_config)
-        || has_encrypted_repo_files(&resolved.repo_path, &resolved.repo_config);
-    let vault_key = unlock_vault_if_needed(
-        &resolved.repo_config,
-        local_cfg.use_keyring,
-        ctx.is_interactive,
-        has_enc && ctx.is_interactive,
-    )?;
+    let group_slice: Vec<String> = group_filter
+        .map(|g| vec![g.to_string()])
+        .unwrap_or_default();
+    let has_enc = !ctx.skip_encrypted
+        && (has_encrypted_rules_for_groups(&resolved.repo_config, &group_slice)
+            || has_encrypted_repo_files_for_groups(
+                &resolved.repo_path,
+                &resolved.repo_config,
+                &group_slice,
+            ));
+    let vault_key = if has_enc {
+        unlock_vault_if_needed(
+            &resolved.repo_config,
+            local_cfg.use_keyring,
+            ctx.is_interactive,
+            ctx.is_interactive,
+        )?
+    } else {
+        None
+    };
 
     let mut sync_engine = SyncEngine::new(
         &resolved.label,
@@ -88,12 +100,17 @@ pub fn run_status(
         resolved.devices,
         resolved.os_info,
         vault_key.as_ref(),
-    );
+    )
+    .with_skip_encrypted(ctx.skip_encrypted);
     if let Some(ref cwd) = ctx.cwd_override {
         sync_engine = sync_engine.with_cwd(cwd);
     }
 
-    plan(&sync_engine, group_filter, lock)
+    let mut plans = plan(&sync_engine, group_filter, lock)?;
+    if ctx.skip_encrypted {
+        plans.retain(|p| !p.is_encrypted);
+    }
+    Ok(plans)
 }
 
 /// Evaluates 3-way hash reconciliation for a [`SyncEngine`].
@@ -622,6 +639,9 @@ fn build_file_plan(
     let db_hash = db_record.as_ref().map(|r| r.file_hash.clone());
 
     if mode.is_none() || mode == Some(SelectionMode::Exclude) {
+        let orphan_is_encrypted = group_repo_dir
+            .join(format!("{rel_path}{CONTENT_ENC_SUFFIX}"))
+            .is_file();
         return Ok(db_record.map(|_| FileActionPlan {
             repo_label: engine.repo_label.clone(),
             group_name: group_name.to_string(),
@@ -629,7 +649,7 @@ fn build_file_plan(
             relative_path: rel_path,
             target_os_path,
             status: FileSyncStatus::Orphaned,
-            is_encrypted: false,
+            is_encrypted: orphan_is_encrypted,
             is_full_encrypted: false,
             is_template: false,
             os_hash: None,

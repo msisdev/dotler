@@ -20,6 +20,7 @@ pub struct CoreContext {
     pub device_override: Option<String>,
     pub cwd_override: Option<PathBuf>,
     pub is_interactive: bool,
+    pub skip_encrypted: bool,
 }
 
 /// Snapshot of the resolved target repository, manifest, active devices, and OS environment.
@@ -66,6 +67,7 @@ impl CoreContext {
             device_override,
             cwd_override: None,
             is_interactive,
+            skip_encrypted: false,
         }
     }
 
@@ -73,6 +75,13 @@ impl CoreContext {
     /// and ancestor `dotler.toml` discovery.
     pub fn with_cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
         self.cwd_override = Some(cwd.into());
+        self
+    }
+
+    /// Skips vault unlocking and encrypted files/records so plaintext operations can proceed
+    /// without vault credentials.
+    pub fn with_skip_encrypted(mut self, skip: bool) -> Self {
+        self.skip_encrypted = skip;
         self
     }
 

@@ -16,7 +16,8 @@ use crate::config::repo::{
 use crate::config::state::{DotlerLockGuard, TMP_FILE_PREFIX, write_file_safe};
 use crate::core::context::CoreContext;
 use crate::core::vault_loader::{
-    has_encrypted_repo_files, has_encrypted_rules, unlock_vault_if_needed,
+    has_encrypted_repo_files_for_tidy_groups, has_encrypted_rules_for_groups,
+    unlock_vault_if_needed,
 };
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
@@ -112,14 +113,23 @@ pub fn run_tidy(
     let resolved = ctx.resolve_repo()?;
     let state_db = ctx.state_db.get()?;
 
-    let needs_vault = has_encrypted_rules(&resolved.repo_config)
-        || has_encrypted_repo_files(&resolved.repo_path, &resolved.repo_config);
-    let vault_key = unlock_vault_if_needed(
-        &resolved.repo_config,
-        local_cfg.use_keyring,
-        ctx.is_interactive,
-        needs_vault,
-    )?;
+    let needs_vault = !ctx.skip_encrypted
+        && (has_encrypted_rules_for_groups(&resolved.repo_config, groups)
+            || has_encrypted_repo_files_for_tidy_groups(
+                &resolved.repo_path,
+                &resolved.repo_config,
+                groups,
+            ));
+    let vault_key = if needs_vault {
+        unlock_vault_if_needed(
+            &resolved.repo_config,
+            local_cfg.use_keyring,
+            ctx.is_interactive,
+            true,
+        )?
+    } else {
+        None
+    };
 
     let mut sync_engine = SyncEngine::new(
         &resolved.label,
@@ -129,7 +139,8 @@ pub fn run_tidy(
         resolved.devices,
         resolved.os_info,
         vault_key.as_ref(),
-    );
+    )
+    .with_skip_encrypted(ctx.skip_encrypted);
     if let Some(ref cwd) = ctx.cwd_override {
         sync_engine = sync_engine.with_cwd(cwd);
     }
@@ -236,6 +247,9 @@ pub fn tidy_groups_with_observer(
                 }
             };
             let (src_kind, scan_rel_owned) = if is_full_enc_name(&rel_str) {
+                if engine.skip_encrypted {
+                    continue;
+                }
                 let vault_key = require_vault(engine, "decryption")?;
                 let raw_bytes = fs::read(path)?;
                 let fenc = FullEncryptedFile::from_bytes(&raw_bytes)?;
@@ -243,10 +257,16 @@ pub fn tidy_groups_with_observer(
                 validate_rule_pattern(&dec_rel)?;
                 (RepoArtifactKind::FullEnc, prepend_nested_parent(dec_rel))
             } else if let Some(stripped) = strip_content_enc_suffix(&rel_str) {
+                if engine.skip_encrypted {
+                    continue;
+                }
                 (RepoArtifactKind::ContentEnc, stripped.to_string())
             } else if parse_legacy_fenc_filename_stem(&file_name).is_some() {
                 let raw_bytes = fs::read(path)?;
                 if is_legacy_dotler_archive_bytes(&raw_bytes, expected_vid) {
+                    if engine.skip_encrypted {
+                        continue;
+                    }
                     let vault_key = require_vault(engine, "decryption")?;
                     let fenc = FullEncryptedFile::from_bytes(&raw_bytes)?;
                     let (dec_rel, _) = vault_key.decrypt_full_file(&file_name, &fenc)?;
@@ -258,6 +278,9 @@ pub fn tidy_groups_with_observer(
             } else if let Some(stripped) = rel_str.strip_suffix(LEGACY_CONTENT_ENC_SUFFIX) {
                 let raw_bytes = fs::read(path)?;
                 if is_legacy_dotler_archive_bytes(&raw_bytes, expected_vid) {
+                    if engine.skip_encrypted {
+                        continue;
+                    }
                     (RepoArtifactKind::ContentEnc, stripped.to_string())
                 } else {
                     (RepoArtifactKind::Plain, rel_str.clone())
@@ -300,6 +323,9 @@ pub fn tidy_groups_with_observer(
                 rec_root == own_root
             });
             let mode = evaluate_selection(&rules, clean_rel);
+            if engine.skip_encrypted && mode.is_some_and(|m| m.is_encrypted()) {
+                continue;
+            }
             if mode.is_some_and(|m| m.is_included())
                 && resolved_target_base.is_some()
                 && !os_path.exists()
@@ -535,6 +561,42 @@ pub fn tidy_groups_with_observer(
                 .any(|g| group_matches_filter(&rec.group_name, g))
         {
             continue;
+        }
+        if engine.skip_encrypted {
+            let (owner_group, owner_rel) =
+                if engine.repo_config.groups.contains_key(&rec.group_name) {
+                    let (g, r) = engine
+                        .repo_config
+                        .resolve_owning_group(&rec.group_name, &rec.relative_path);
+                    (Some(g), r)
+                } else {
+                    let (rec_root, rec_sub_opt) = split_group_root_and_subpath(&rec.group_name);
+                    if let Some(rec_sub) = rec_sub_opt
+                        && engine.repo_config.groups.contains_key(rec_root)
+                    {
+                        let combined = format!("{rec_sub}/{}", rec.relative_path);
+                        let (g, r) = engine.repo_config.resolve_owning_group(rec_root, &combined);
+                        (Some(g), r)
+                    } else {
+                        (None, rec.relative_path.clone())
+                    }
+                };
+            let enc_repo_exists = group_repo_dir(&engine.repo_dir, &rec.group_name)
+                .join(format!("{}{CONTENT_ENC_SUFFIX}", rec.relative_path))
+                .is_file();
+            let rule_is_encrypted = owner_group.is_some_and(|g_name| {
+                engine
+                    .repo_config
+                    .groups
+                    .get(g_name)
+                    .and_then(|group_cfg| parse_selection_rules(&group_cfg.files).ok())
+                    .is_some_and(|rules| {
+                        evaluate_selection(&rules, &owner_rel).is_some_and(|m| m.is_encrypted())
+                    })
+            });
+            if enc_repo_exists || rule_is_encrypted {
+                continue;
+            }
         }
         let (rec_root, _) = split_group_root_and_subpath(&rec.group_name);
         let is_cwd_group = engine

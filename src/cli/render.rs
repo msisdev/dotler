@@ -4,7 +4,8 @@ use crossterm::style::{Attribute, Color, ResetColor, SetAttribute, SetForeground
 use serde::{Deserialize, Serialize};
 
 pub use crate::core::vault_loader::{
-    VaultRotateKeyReport, VaultRotateRecoveryReport, VaultRotateReport,
+    VaultLsReport, VaultRepoStatusEntry, VaultRotateKeyReport, VaultRotateRecoveryReport,
+    VaultRotateReport,
 };
 
 /// Formats the `Error:` label using ANSI 16-color index 9 (Negative Red) and Bold.
@@ -57,26 +58,6 @@ pub struct VaultRecoverReport {
     pub new_mnemonic: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
-}
-
-/// Per-repository vault and keyring status entry returned by `vault ls`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VaultRepoStatusEntry {
-    pub label: String,
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vault_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vault_hint: Option<String>,
-    pub keyring_status: String,
-}
-
-/// Summary report returned by `vault ls`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VaultLsReport {
-    pub use_keyring: bool,
-    pub default_slot_set: bool,
-    pub repos: Vec<VaultRepoStatusEntry>,
 }
 
 /// Summary report returned by `update`.
@@ -185,19 +166,33 @@ impl InlineRender for crate::engine::sync::FileActionPlan {
 
 impl InlineRender for crate::engine::sync::SyncReport {
     fn render_inline(&self) -> String {
-        format!(
-            "☀️ Import done. ({} imported, {} skipped)",
-            self.processed, self.skipped
-        )
+        if self.skipped_encrypted > 0 {
+            format!(
+                "☀️ Import done. ({} imported, {} skipped, {} encrypted skipped)",
+                self.processed, self.skipped, self.skipped_encrypted
+            )
+        } else {
+            format!(
+                "☀️ Import done. ({} imported, {} skipped)",
+                self.processed, self.skipped
+            )
+        }
     }
 }
 
 impl InlineRender for ExportReport {
     fn render_inline(&self) -> String {
-        format!(
-            "☀️ Export done. ({} exported, {} skipped)",
-            self.0.processed, self.0.skipped
-        )
+        if self.0.skipped_encrypted > 0 {
+            format!(
+                "☀️ Export done. ({} exported, {} skipped, {} encrypted skipped)",
+                self.0.processed, self.0.skipped, self.0.skipped_encrypted
+            )
+        } else {
+            format!(
+                "☀️ Export done. ({} exported, {} skipped)",
+                self.0.processed, self.0.skipped
+            )
+        }
     }
 }
 
@@ -494,6 +489,7 @@ pub(crate) mod tests {
         let sync_rep = crate::engine::sync::SyncReport {
             processed: 12,
             skipped: 3,
+            skipped_encrypted: 0,
             conflicts: vec![],
         };
         assert_eq!(

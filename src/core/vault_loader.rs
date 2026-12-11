@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::local::{LocalConfig, WalkDir, resolve_repo_path_with_cwd};
 use crate::config::repo::{
-    RepoConfig, VaultConfig, parse_selection_rules, rules_have_effective_encryption,
-    update_vault_manifest_section,
+    RepoConfig, VaultConfig, group_matches_filter, parse_selection_rules,
+    rules_have_effective_encryption, update_vault_manifest_section,
 };
 use crate::config::state::write_file_safe;
 use crate::crypto::keyring::{OsKeyring, PASSPHRASE_ENV_VAR};
@@ -27,6 +27,26 @@ pub enum VaultUnlockPolicy {
     Optional,
     RequiredIfEncrypted,
     RequiredAlways,
+}
+
+/// Per-repository vault and keyring status entry returned by `vault ls` and `dotler_vault_ls`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultRepoStatusEntry {
+    pub label: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_hint: Option<String>,
+    pub keyring_status: String,
+}
+
+/// Summary report returned by `vault ls` and `dotler_vault_ls`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultLsReport {
+    pub use_keyring: bool,
+    pub default_slot_set: bool,
+    pub repos: Vec<VaultRepoStatusEntry>,
 }
 
 /// Summary report returned by [`rotate_vault_passphrases`].
@@ -198,9 +218,13 @@ pub fn apply_rekey_writes(writes: Vec<PendingRekeyWrite>) -> Result<usize, Engin
     Ok(rekeyed_count)
 }
 
-/// Returns `true` if any group in `repo_cfg` has an effective `enc` selection rule.
-pub fn has_encrypted_rules(repo_cfg: &RepoConfig) -> bool {
-    for g in repo_cfg.groups.values() {
+/// Returns `true` if any group matching `groups` (or any group when `groups` is empty)
+/// has an effective `enc` (`enc=cont` / `enc=full`) selection rule.
+pub fn has_encrypted_rules_for_groups(repo_cfg: &RepoConfig, groups: &[String]) -> bool {
+    for (g_name, g) in &repo_cfg.groups {
+        if !groups.is_empty() && !groups.iter().any(|f| group_matches_filter(g_name, f)) {
+            continue;
+        }
         if let Ok(rules) = parse_selection_rules(&g.files)
             && rules_have_effective_encryption(&rules)
         {
@@ -210,6 +234,11 @@ pub fn has_encrypted_rules(repo_cfg: &RepoConfig) -> bool {
     false
 }
 
+/// Returns `true` if any group in `repo_cfg` has an effective `enc` selection rule.
+pub fn has_encrypted_rules(repo_cfg: &RepoConfig) -> bool {
+    has_encrypted_rules_for_groups(repo_cfg, &[])
+}
+
 /// Returns `true` if `path` has a recognized encrypted dotfile suffix (`.dotler.enc` or `.dotler.fenc`).
 pub fn is_encrypted_repo_extension(path: &Path) -> bool {
     path.file_name().and_then(|s| s.to_str()).is_some_and(|n| {
@@ -217,16 +246,38 @@ pub fn is_encrypted_repo_extension(path: &Path) -> bool {
     })
 }
 
-/// Returns `true` if any group directory in `repo_path` contains a `.dotler.enc`, `.dotler.fenc`,
-/// or vault-matching legacy `.enc`/`.fenc` archive.
-pub fn has_encrypted_repo_files(repo_path: &Path, repo_cfg: &RepoConfig) -> bool {
+fn has_encrypted_repo_files_matching<F>(
+    repo_path: &Path,
+    repo_cfg: &RepoConfig,
+    mut pred: F,
+) -> bool
+where
+    F: FnMut(&str) -> bool,
+{
     let expected_vid = repo_cfg.vault.as_ref().map(|v| v.vault_id.as_str());
     for g_name in repo_cfg.groups.keys() {
+        if !pred(g_name) {
+            continue;
+        }
         let group_dir = crate::config::repo::group_repo_dir(repo_path, g_name);
         if !group_dir.is_dir() {
             continue;
         }
-        for entry in WalkDir::new(&group_dir).into_iter().filter_map(|e| e.ok()) {
+        let delegated = repo_cfg.descendant_subpaths(g_name);
+        for entry in WalkDir::new(&group_dir)
+            .filter_entry(|e| {
+                if e.depth() == 0 {
+                    return true;
+                }
+                !e.path().strip_prefix(&group_dir).is_ok_and(|rel| {
+                    crate::config::repo::is_delegated_to_subgroup(
+                        &rel.to_string_lossy(),
+                        &delegated,
+                    )
+                })
+            })
+            .filter_map(|e| e.ok())
+        {
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -244,6 +295,128 @@ pub fn has_encrypted_repo_files(repo_path: &Path, repo_cfg: &RepoConfig) -> bool
         }
     }
     false
+}
+
+/// Returns `true` if any group matching `groups` (or any group when `groups` is empty)
+/// contains a `.dotler.enc`, `.dotler.fenc`, or vault-matching legacy `.enc`/`.fenc` archive.
+pub fn has_encrypted_repo_files_for_groups(
+    repo_path: &Path,
+    repo_cfg: &RepoConfig,
+    groups: &[String],
+) -> bool {
+    has_encrypted_repo_files_matching(repo_path, repo_cfg, |g_name| {
+        groups.is_empty() || groups.iter().any(|f| group_matches_filter(g_name, f))
+    })
+}
+
+/// Returns `true` if any group scanned during `tidy` for `groups` (matching groups and their
+/// ancestor groups) contains an encrypted repository archive.
+pub fn has_encrypted_repo_files_for_tidy_groups(
+    repo_path: &Path,
+    repo_cfg: &RepoConfig,
+    groups: &[String],
+) -> bool {
+    has_encrypted_repo_files_matching(repo_path, repo_cfg, |g_name| {
+        groups.is_empty()
+            || groups
+                .iter()
+                .any(|f| group_matches_filter(g_name, f) || group_matches_filter(f, g_name))
+    })
+}
+
+/// Returns `true` if any group directory in `repo_path` contains a `.dotler.enc`, `.dotler.fenc`,
+/// or vault-matching legacy `.enc`/`.fenc` archive.
+pub fn has_encrypted_repo_files(repo_path: &Path, repo_cfg: &RepoConfig) -> bool {
+    has_encrypted_repo_files_for_groups(repo_path, repo_cfg, &[])
+}
+
+/// Collects read-only vault and OS keyring status across registered repositories and the
+/// repository discovered from `cwd_override` (or the current working directory).
+pub fn collect_vault_ls_report(
+    local_cfg: &LocalConfig,
+    cwd_override: Option<&Path>,
+) -> VaultLsReport {
+    let candidates = local_cfg.candidate_repos_from_dir(cwd_override);
+
+    let default_secret = if local_cfg.use_keyring {
+        OsKeyring::get().ok().flatten()
+    } else {
+        None
+    };
+
+    let mut entries = Vec::with_capacity(candidates.len());
+    for (label, repo_path) in candidates {
+        let manifest_path = repo_path.join("dotler.toml");
+        let path_str = repo_path.display().to_string();
+        if !manifest_path.is_file() {
+            entries.push(VaultRepoStatusEntry {
+                label,
+                path: path_str,
+                vault_id: None,
+                vault_hint: None,
+                keyring_status: "missing_repo".to_string(),
+            });
+            continue;
+        }
+        let Ok(repo_cfg) = RepoConfig::load_without_vault_check(&manifest_path) else {
+            entries.push(VaultRepoStatusEntry {
+                label,
+                path: path_str,
+                vault_id: None,
+                vault_hint: None,
+                keyring_status: "missing_repo".to_string(),
+            });
+            continue;
+        };
+        let Some(vcfg) = repo_cfg.vault else {
+            entries.push(VaultRepoStatusEntry {
+                label,
+                path: path_str,
+                vault_id: None,
+                vault_hint: None,
+                keyring_status: "no_vault".to_string(),
+            });
+            continue;
+        };
+
+        let status = if !local_cfg.use_keyring {
+            "disabled".to_string()
+        } else {
+            let slot = VaultSlot::from_base64(&vcfg.password_slot).ok();
+            let vault_sec = OsKeyring::get_for_vault(&vcfg.vault_id).ok().flatten();
+            if let Some(ref sec) = vault_sec
+                && slot
+                    .as_ref()
+                    .is_some_and(|s| s.unwrap(sec, Some(&vcfg.vault_id)).is_ok())
+            {
+                "vault_slot".to_string()
+            } else if let Some(ref dsec) = default_secret
+                && slot
+                    .as_ref()
+                    .is_some_and(|s| s.unwrap(dsec, Some(&vcfg.vault_id)).is_ok())
+            {
+                "default_fallback".to_string()
+            } else if vault_sec.is_some() {
+                "mismatch".to_string()
+            } else {
+                "locked".to_string()
+            }
+        };
+
+        entries.push(VaultRepoStatusEntry {
+            label,
+            path: path_str,
+            vault_id: Some(vcfg.vault_id),
+            vault_hint: vcfg.vault_hint,
+            keyring_status: status,
+        });
+    }
+
+    VaultLsReport {
+        use_keyring: local_cfg.use_keyring,
+        default_slot_set: default_secret.is_some(),
+        repos: entries,
+    }
 }
 
 /// Conditionally unlocks the repository [`VaultKey`] using environment variables, OS keyring,

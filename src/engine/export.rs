@@ -9,7 +9,7 @@ use crate::config::repo::{
 use crate::config::state::{DotlerLockGuard, write_file_safe};
 use crate::core::context::CoreContext;
 use crate::core::vault_loader::{
-    has_encrypted_repo_files, has_encrypted_rules, unlock_vault_if_needed,
+    has_encrypted_repo_files_for_groups, has_encrypted_rules_for_groups, unlock_vault_if_needed,
 };
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{EncryptedFile, FullEncryptedFile};
@@ -244,14 +244,23 @@ pub fn run_export(
     let resolved = ctx.resolve_repo()?;
     let state_db = ctx.state_db.get()?;
 
-    let needs_vault = has_encrypted_rules(&resolved.repo_config)
-        || has_encrypted_repo_files(&resolved.repo_path, &resolved.repo_config);
-    let vault_key = unlock_vault_if_needed(
-        &resolved.repo_config,
-        local_cfg.use_keyring,
-        ctx.is_interactive,
-        needs_vault,
-    )?;
+    let needs_vault = !ctx.skip_encrypted
+        && (has_encrypted_rules_for_groups(&resolved.repo_config, groups)
+            || has_encrypted_repo_files_for_groups(
+                &resolved.repo_path,
+                &resolved.repo_config,
+                groups,
+            ));
+    let vault_key = if needs_vault {
+        unlock_vault_if_needed(
+            &resolved.repo_config,
+            local_cfg.use_keyring,
+            ctx.is_interactive,
+            true,
+        )?
+    } else {
+        None
+    };
 
     let mut sync_engine = SyncEngine::new(
         &resolved.label,
@@ -261,19 +270,31 @@ pub fn run_export(
         resolved.devices,
         resolved.os_info,
         vault_key.as_ref(),
-    );
+    )
+    .with_skip_encrypted(ctx.skip_encrypted);
     if let Some(ref cwd) = ctx.cwd_override {
         sync_engine = sync_engine.with_cwd(cwd);
     }
 
-    let plans = collect_group_plans(&sync_engine, groups, lock)?;
+    let mut plans = collect_group_plans(&sync_engine, groups, lock)?;
+    let skipped_encrypted = if ctx.skip_encrypted {
+        let before = plans.len();
+        plans.retain(|p| !p.is_encrypted);
+        before - plans.len()
+    } else {
+        0
+    };
     for p in &plans {
         if p.status == FileSyncStatus::EncryptionMismatch {
             return Err(encryption_mismatch_err(p));
         }
     }
 
-    sync_engine.export_files_with_observer(&plans, lock, force, dry_run, observer)
+    let mut report =
+        sync_engine.export_files_with_observer(&plans, lock, force, dry_run, observer)?;
+    report.skipped += skipped_encrypted;
+    report.skipped_encrypted = skipped_encrypted;
+    Ok(report)
 }
 
 pub fn export_files(

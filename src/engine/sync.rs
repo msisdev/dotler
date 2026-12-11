@@ -15,7 +15,9 @@ use crate::config::repo::{
 pub use crate::config::state::{ATOMIC_REPLACE_RETRIES, TMP_FILE_PREFIX, write_file_safe};
 use crate::config::state::{DotlerLockGuard, StateDb, SyncedFileRecord};
 use crate::core::context::CoreContext;
-use crate::core::vault_loader::{has_encrypted_rules, unlock_vault_if_needed};
+use crate::core::vault_loader::{
+    has_encrypted_repo_files_for_groups, has_encrypted_rules_for_groups, unlock_vault_if_needed,
+};
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
     CONTENT_ENC_SUFFIX, EncryptedFile, FULL_ENC_SUFFIX, FullEncryptedFile,
@@ -29,11 +31,17 @@ use crate::engine::observer::{
 };
 pub use crate::engine::tidy::{TidyOrphanPolicy, TidyReport, tidy, tidy_groups};
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// Summary report returned by `import` and `export` operations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SyncReport {
     pub processed: usize,
     pub skipped: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub skipped_encrypted: usize,
     pub conflicts: Vec<PathBuf>,
 }
 
@@ -48,6 +56,7 @@ pub struct SyncEngine<'a> {
     pub vault_key: Option<&'a VaultKey>,
     pub home_dir: Option<PathBuf>,
     pub cwd: Option<PathBuf>,
+    pub skip_encrypted: bool,
 }
 
 struct PreparedImport<'p> {
@@ -87,6 +96,7 @@ impl<'a> SyncEngine<'a> {
             vault_key,
             home_dir: None,
             cwd: None,
+            skip_encrypted: false,
         }
     }
 
@@ -97,6 +107,11 @@ impl<'a> SyncEngine<'a> {
 
     pub fn with_cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
         self.cwd = Some(cwd.into());
+        self
+    }
+
+    pub fn with_skip_encrypted(mut self, skip: bool) -> Self {
+        self.skip_encrypted = skip;
         self
     }
 
@@ -621,13 +636,23 @@ pub fn run_import(
     let resolved = ctx.resolve_repo()?;
     let state_db = ctx.state_db.get()?;
 
-    let needs_vault = has_encrypted_rules(&resolved.repo_config);
-    let vault_key = unlock_vault_if_needed(
-        &resolved.repo_config,
-        local_cfg.use_keyring,
-        ctx.is_interactive,
-        needs_vault,
-    )?;
+    let needs_vault = !ctx.skip_encrypted
+        && (has_encrypted_rules_for_groups(&resolved.repo_config, groups)
+            || has_encrypted_repo_files_for_groups(
+                &resolved.repo_path,
+                &resolved.repo_config,
+                groups,
+            ));
+    let vault_key = if needs_vault {
+        unlock_vault_if_needed(
+            &resolved.repo_config,
+            local_cfg.use_keyring,
+            ctx.is_interactive,
+            true,
+        )?
+    } else {
+        None
+    };
 
     let mut sync_engine = SyncEngine::new(
         &resolved.label,
@@ -637,13 +662,26 @@ pub fn run_import(
         resolved.devices,
         resolved.os_info,
         vault_key.as_ref(),
-    );
+    )
+    .with_skip_encrypted(ctx.skip_encrypted);
     if let Some(ref cwd) = ctx.cwd_override {
         sync_engine = sync_engine.with_cwd(cwd);
     }
 
-    let plans = collect_group_plans(&sync_engine, groups, lock)?;
-    sync_engine.import_files_with_options(&plans, lock, force, dry_run, observer)
+    let mut plans = collect_group_plans(&sync_engine, groups, lock)?;
+    let skipped_encrypted = if ctx.skip_encrypted {
+        let before = plans.len();
+        plans.retain(|p| !p.is_encrypted);
+        before - plans.len()
+    } else {
+        0
+    };
+
+    let mut report =
+        sync_engine.import_files_with_options(&plans, lock, force, dry_run, observer)?;
+    report.skipped += skipped_encrypted;
+    report.skipped_encrypted = skipped_encrypted;
+    Ok(report)
 }
 
 pub fn import_files(

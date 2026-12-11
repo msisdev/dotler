@@ -319,16 +319,19 @@ impl LocalConfig {
         })
     }
 
-    /// Collects configured `[repos]` entries plus the current working directory ancestor repository,
-    /// deduplicating equivalent paths via canonicalization.
-    pub fn candidate_repos_with_cwd(&self) -> Vec<(String, PathBuf)> {
+    /// Collects configured `[repos]` entries plus the ancestor repository discovered from
+    /// `cwd_override` (or the process current working directory when `None`), deduplicating
+    /// equivalent paths via canonicalization.
+    pub fn candidate_repos_from_dir(&self, cwd_override: Option<&Path>) -> Vec<(String, PathBuf)> {
         let mut candidates: Vec<(String, PathBuf)> = self
             .repos
             .iter()
             .map(|(label, raw)| (label.clone(), expand_tilde(raw)))
             .collect();
 
-        if let Ok(cwd) = std::env::current_dir()
+        if let Some(cwd) = cwd_override
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::current_dir().ok())
             && let Some(repo_dir) = find_ancestor_repo_dir(&cwd)
         {
             let canon_cwd = fs::canonicalize(&repo_dir).unwrap_or_else(|_| repo_dir.clone());
@@ -345,6 +348,12 @@ impl LocalConfig {
         }
 
         candidates
+    }
+
+    /// Collects configured `[repos]` entries plus the current working directory ancestor repository,
+    /// deduplicating equivalent paths via canonicalization.
+    pub fn candidate_repos_with_cwd(&self) -> Vec<(String, PathBuf)> {
+        self.candidate_repos_from_dir(None)
     }
 }
 

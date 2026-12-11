@@ -3,9 +3,7 @@
 use std::io::Write;
 
 use crate::cli::args::{Cli, VaultCommand, VaultInitArgs, VaultRotateCommand};
-use crate::cli::output::{
-    VaultInitReport, VaultLsReport, VaultRecoverReport, VaultRepoStatusEntry, render_success_to,
-};
+use crate::cli::output::{VaultInitReport, VaultRecoverReport, render_success_to};
 use crate::cli::vault_from::{handle_vault_from, unlock_imported_vault_slot};
 use crate::config::local::{
     LOCAL_CONFIG_FILE, LocalConfig, expand_tilde, get_local_config, resolve_repo_path_with_cwd,
@@ -13,7 +11,8 @@ use crate::config::local::{
 use crate::config::repo::{RepoConfig, VaultConfig, get_repo_config};
 use crate::config::state::DotlerLockGuard;
 use crate::core::vault_loader::{
-    read_new_passphrase, rotate_vault_key, rotate_vault_passphrases, rotate_vault_recovery,
+    collect_vault_ls_report, read_new_passphrase, rotate_vault_key, rotate_vault_passphrases,
+    rotate_vault_recovery,
 };
 use crate::crypto::SecretString;
 use crate::crypto::keyring::{OsKeyring, PASSPHRASE_ENV_VAR};
@@ -333,87 +332,7 @@ fn handle_vault_ls<W: Write>(
     cli: &Cli,
     stdout: &mut W,
 ) -> Result<i32, EngineError> {
-    let candidates = local_cfg.candidate_repos_with_cwd();
-
-    let default_secret = if local_cfg.use_keyring {
-        OsKeyring::get().ok().flatten()
-    } else {
-        None
-    };
-
-    let mut entries = Vec::with_capacity(candidates.len());
-    for (label, repo_path) in candidates {
-        let manifest_path = repo_path.join("dotler.toml");
-        let path_str = repo_path.display().to_string();
-        if !manifest_path.is_file() {
-            entries.push(VaultRepoStatusEntry {
-                label,
-                path: path_str,
-                vault_id: None,
-                vault_hint: None,
-                keyring_status: "missing_repo".to_string(),
-            });
-            continue;
-        }
-        let Ok(repo_cfg) = RepoConfig::load_without_vault_check(&manifest_path) else {
-            entries.push(VaultRepoStatusEntry {
-                label,
-                path: path_str,
-                vault_id: None,
-                vault_hint: None,
-                keyring_status: "missing_repo".to_string(),
-            });
-            continue;
-        };
-        let Some(vcfg) = repo_cfg.vault else {
-            entries.push(VaultRepoStatusEntry {
-                label,
-                path: path_str,
-                vault_id: None,
-                vault_hint: None,
-                keyring_status: "no_vault".to_string(),
-            });
-            continue;
-        };
-
-        let status = if !local_cfg.use_keyring {
-            "disabled".to_string()
-        } else {
-            let slot = VaultSlot::from_base64(&vcfg.password_slot).ok();
-            let vault_sec = OsKeyring::get_for_vault(&vcfg.vault_id).ok().flatten();
-            if let Some(ref sec) = vault_sec
-                && slot
-                    .as_ref()
-                    .is_some_and(|s| s.unwrap(sec, Some(&vcfg.vault_id)).is_ok())
-            {
-                "vault_slot".to_string()
-            } else if let Some(ref dsec) = default_secret
-                && slot
-                    .as_ref()
-                    .is_some_and(|s| s.unwrap(dsec, Some(&vcfg.vault_id)).is_ok())
-            {
-                "default_fallback".to_string()
-            } else if vault_sec.is_some() {
-                "mismatch".to_string()
-            } else {
-                "locked".to_string()
-            }
-        };
-
-        entries.push(VaultRepoStatusEntry {
-            label,
-            path: path_str,
-            vault_id: Some(vcfg.vault_id),
-            vault_hint: vcfg.vault_hint,
-            keyring_status: status,
-        });
-    }
-
-    let report = VaultLsReport {
-        use_keyring: local_cfg.use_keyring,
-        default_slot_set: default_secret.is_some(),
-        repos: entries,
-    };
+    let report = collect_vault_ls_report(local_cfg, None);
     Ok(render_success_to(stdout, "vault ls", &report, cli.json))
 }
 

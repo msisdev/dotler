@@ -14,8 +14,10 @@ pub use resource::{
     get_state_db,
 };
 pub use vault_loader::{
-    PendingRekeyWrite, VaultRotateKeyReport, VaultRotateRecoveryReport, VaultRotateReport,
-    VaultUnlockPolicy, apply_rekey_writes, has_encrypted_repo_files, has_encrypted_rules,
+    PendingRekeyWrite, VaultLsReport, VaultRepoStatusEntry, VaultRotateKeyReport,
+    VaultRotateRecoveryReport, VaultRotateReport, VaultUnlockPolicy, apply_rekey_writes,
+    collect_vault_ls_report, has_encrypted_repo_files, has_encrypted_repo_files_for_groups,
+    has_encrypted_repo_files_for_tidy_groups, has_encrypted_rules, has_encrypted_rules_for_groups,
     plan_repo_rekey_writes, read_new_passphrase, resolve_old_passphrase_for_vaults,
     rotate_vault_key, rotate_vault_passphrases, rotate_vault_recovery, unlock_vault_if_needed,
 };

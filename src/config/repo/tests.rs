@@ -1,0 +1,246 @@
+use super::*;
+
+#[test]
+fn test_repo_config_parsing_with_vault() {
+    let content = r#"
+vault_id = "0123456789abcdef"
+password_slot = "cGFzc3dvcmRfc2xvdF9wbGFjZWhvbGRlcg=="
+recovery_slot = "cmVjb3Zlcnlfc2xvdF9wbGFjZWhvbGRlcg=="
+vault_hint = "optional hint"
+
+[nvim]
+files = """
+init.lua
+lua/*
+"""
+laptop = "~/.config/nvim"
+os-nux = "~/.config/nvim"
+
+[vault]
+files = "config.hcl"
+os-nux = "~/.config/vault"
+"#;
+    let config = RepoConfig::parse(content).expect("repo config with root vault keys should parse");
+    assert!(config.vault.is_some());
+    let vault = config.vault.unwrap();
+    assert_eq!(vault.vault_id, "0123456789abcdef");
+    assert_eq!(vault.vault_hint.as_deref(), Some("optional hint"));
+    assert_eq!(config.groups.len(), 2);
+    assert!(config.groups.contains_key("nvim"));
+    assert!(config.groups.contains_key("vault"));
+}
+
+#[test]
+fn test_insert_vault_root_keys_below_header_comment() {
+    let initial = format!(
+        "{}\n\n# [bash]\n# os-nux = \"~\"\n",
+        crate::agent::briefing::DOTLER_TOML_AI_HINT.trim_end()
+    );
+    let vault = VaultConfig {
+        vault_id: "0123456789abcdef".to_string(),
+        password_slot: "cGFzc3dvcmQ=".to_string(),
+        recovery_slot: "cmVjb3Zlcnk=".to_string(),
+        vault_hint: Some("pet name".to_string()),
+    };
+    let inserted = insert_vault_root_keys(&initial, &vault);
+    let banner_end = inserted
+        .find("# ──────────────────────────────────────────────────────────────────")
+        .unwrap();
+    let vault_pos = inserted.find("vault_id = \"0123456789abcdef\"").unwrap();
+    let hint_pos = inserted.find("vault_hint = \"pet name\"").unwrap();
+    let bash_pos = inserted.find("# [bash]").unwrap();
+    assert!(banner_end < vault_pos);
+    assert!(vault_pos < hint_pos);
+    assert!(hint_pos < bash_pos);
+}
+
+#[test]
+fn test_repo_config_parsing_without_vault() {
+    let content = r#"
+[git]
+files = "config"
+os-nux = "~/.config/git"
+"#;
+    let config = RepoConfig::parse(content).expect("repo config without vault should parse");
+    assert!(config.vault.is_none());
+    assert!(config.groups.contains_key("git"));
+}
+
+#[test]
+fn test_vault_config_deny_unknown_fields() {
+    let content = r#"
+vault_id = "0123456789abcdef"
+password_slot = "cGFzc3dvcmQ="
+recovery_slot = "cmVjb3Zlcnk="
+extra_field = "unexpected"
+"#;
+    let err = RepoConfig::parse(content).expect_err("unknown root field must fail");
+    assert!(matches!(
+        err,
+        ConfigError::UnknownField { .. } | ConfigError::TomlSyntaxError(_)
+    ));
+}
+
+#[test]
+fn test_overridden_encrypt_rule_does_not_require_vault() {
+    let content = r#"
+[bash]
+os-nux = "~"
+os-mac = "~"
+os-win = "~"
+os-bsd = "~"
+files = """
+!*
+.bashrc enc
+.bashrc
+"""
+"#;
+    let config =
+        RepoConfig::parse(content).expect("overridden enc rule must not require [vault] section");
+    let rules = parse_selection_rules(&config.groups["bash"].files).unwrap();
+    assert!(!rules_have_effective_encryption(&rules));
+    assert_eq!(
+        evaluate_selection(&rules, ".bashrc"),
+        Some(SelectionMode::PlaintextInclude)
+    );
+}
+
+#[test]
+fn test_vault_required_when_encrypted_rule_present() {
+    for toml in [
+        "[secrets]\nfiles = \"id_rsa enc\"\nos-nux = \"~/.ssh\"\n",
+        "[secrets]\nfiles = \"credentials.toml enc tpl\"\nos-nux = \"~/.config/app\"\n",
+    ] {
+        let err = RepoConfig::parse(toml).expect_err("enc rule without vault must fail");
+        assert!(matches!(err, ConfigError::MissingVaultConfig));
+    }
+}
+
+#[test]
+fn test_load_without_vault_check_allows_encrypted_rules_before_vault_init() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest_path = dir.path().join("dotler.toml");
+    fs::write(
+        &manifest_path,
+        "[shell]\nos-nux = \"~\"\nfiles = \"secret.txt enc\"\n",
+    )
+    .unwrap();
+
+    assert!(matches!(
+        RepoConfig::load(&manifest_path),
+        Err(ConfigError::MissingVaultConfig)
+    ));
+    let loaded = RepoConfig::load_without_vault_check(&manifest_path)
+        .expect("load_without_vault_check must allow encrypted rules before vault init");
+    assert!(loaded.vault.is_none());
+    assert!(loaded.groups.contains_key("shell"));
+}
+
+#[test]
+fn test_nested_group_hierarchy_parsing_derivation_and_roundtrip() {
+    let content = r#"
+vault_id = "0123456789abcdef"
+password_slot = "cGFzc3dvcmQ="
+recovery_slot = "cmVjb3Zlcnk="
+
+[vault]
+laptop = "~/my-notes"
+os-nux = "./notes"
+os-mac = "./notes"
+files = "* enc=full"
+
+[vault.sleep]
+files = "* enc=full"
+
+[vault.problems.work]
+files = "*.md enc"
+"#;
+    let cfg = RepoConfig::parse(content).expect("nested hierarchy should parse");
+    assert!(cfg.groups.contains_key("vault"));
+    assert!(cfg.groups.contains_key("vault.sleep"));
+    assert!(cfg.groups.contains_key("vault.problems.work"));
+    assert!(!cfg.groups.contains_key("vault.problems"));
+
+    let os = OsInfo::new("arch", "nux");
+    assert_eq!(
+        cfg.resolve_target_path("vault.sleep", &[], &os).as_deref(),
+        Some("./notes/sleep")
+    );
+    assert_eq!(
+        cfg.resolve_target_path("vault.problems.work", &["laptop".to_string()], &os)
+            .as_deref(),
+        Some("~/my-notes/problems/work")
+    );
+    assert_eq!(
+        cfg.resolve_owning_group("vault", "problems/work/secret.md"),
+        ("vault.problems.work", "secret.md".to_string())
+    );
+    assert_eq!(
+        cfg.resolve_owning_group("vault", "problems/general.md"),
+        ("vault", "problems/general.md".to_string())
+    );
+    assert_eq!(
+        cfg.matching_groups(&["vault".to_string()]).unwrap(),
+        vec!["vault", "vault.problems.work", "vault.sleep"]
+    );
+
+    let serialized = toml::to_string_pretty(&cfg).expect("serialize nested groups");
+    assert!(serialized.contains("[vault]"));
+    assert!(serialized.contains("[vault.sleep]"));
+    assert!(serialized.contains("[vault.problems.work]"));
+    assert!(!serialized.contains("[\"vault.sleep\"]"));
+    let reparsed = RepoConfig::parse(&serialized).expect("reparse serialized nested groups");
+    assert_eq!(reparsed, cfg);
+}
+
+#[test]
+fn test_nested_group_anchor_only_root_and_validation_errors() {
+    let anchor_toml = r#"
+[config]
+os-nux = "~/.config"
+
+[config.nvim]
+files = "init.lua"
+"#;
+    let anchor_cfg = RepoConfig::parse(anchor_toml).expect("anchor root should parse");
+    assert!(anchor_cfg.is_anchor_only_group("config"));
+    let serialized = toml::to_string_pretty(&anchor_cfg).unwrap();
+    let reparsed = RepoConfig::parse(&serialized).unwrap();
+    assert_eq!(reparsed, anchor_cfg);
+
+    // Path keys inside sub-group must fail.
+    let sub_with_path =
+        "[vault]\nos-nux = \"./notes\"\n[vault.sleep]\nos-nux = \"./notes/sleep\"\nfiles = \"*\"\n";
+    assert!(matches!(
+        RepoConfig::parse(sub_with_path),
+        Err(ConfigError::InvalidGroupHierarchy { .. })
+    ));
+
+    // Empty leaf sub-group without files must fail.
+    let empty_leaf = "[vault]\nos-nux = \"./notes\"\n[vault.sleep]\n";
+    assert!(matches!(
+        RepoConfig::parse(empty_leaf),
+        Err(ConfigError::InvalidGroupHierarchy { .. })
+    ));
+
+    // Sub-group whose root defines no paths must fail.
+    let missing_root_paths = "[vault.sleep]\nfiles = \"*\"\n";
+    assert!(matches!(
+        RepoConfig::parse(missing_root_paths),
+        Err(ConfigError::InvalidGroupHierarchy { .. })
+    ));
+
+    // Quoted slash, traversal, or quoted dot in group segment must fail.
+    assert!(matches!(
+        RepoConfig::parse("[\"vault/sleep\"]\nos-nux = \"./notes\"\nfiles = \"*\"\n"),
+        Err(ConfigError::HardBlockedPath { .. })
+    ));
+    assert!(matches!(
+        RepoConfig::parse("[\"../escape\"]\nos-nux = \"./notes\"\nfiles = \"*\"\n"),
+        Err(ConfigError::HardBlockedPath { .. })
+    ));
+    assert!(matches!(
+        RepoConfig::parse("[\"vault.sleep\"]\nos-nux = \"./notes\"\nfiles = \"*\"\n"),
+        Err(ConfigError::InvalidGroupHierarchy { .. })
+    ));
+}

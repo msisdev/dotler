@@ -1,0 +1,178 @@
+//! Unit tests for remote Git staging clone, group selection, and vault re-keying (`git clone`).
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use super::*;
+use crate::config::repo::RepoConfig;
+use crate::config::state::DotlerLock;
+use crate::crypto::vault::{EncryptedFile, init_vault};
+use crate::crypto::{ExposeSecret, SecretString};
+
+fn create_test_bare_repo(
+    dotler_toml: &str,
+    files: &[(&str, &[u8])],
+) -> (tempfile::TempDir, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path().join("wt");
+    let bare = tmp.path().join("bare.git");
+    fs::create_dir_all(&wt).unwrap();
+    let run = |args: &[&str], dir: &Path| {
+        let st = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(st.success(), "git {:?} failed", args);
+    };
+    run(&["init", "-b", "main"], &wt);
+    run(&["config", "user.name", "Tester"], &wt);
+    run(&["config", "user.email", "test@dotler.dev"], &wt);
+    fs::write(wt.join("dotler.toml"), dotler_toml).unwrap();
+    for (rel, body) in files {
+        let p = wt.join(rel);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(p, body).unwrap();
+    }
+    run(&["add", "."], &wt);
+    run(&["commit", "-m", "seed"], &wt);
+    run(
+        &[
+            "clone",
+            "--bare",
+            wt.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+        tmp.path(),
+    );
+    (tmp, format!("file://{}", bare.display()))
+}
+
+#[test]
+fn group_selector_parse_handles_plain_and_aliased_inputs() {
+    assert_eq!(
+        GroupSelector::parse("shell"),
+        GroupSelector {
+            remote_group: "shell".to_string(),
+            local_alias: None,
+        }
+    );
+    assert_eq!(
+        GroupSelector::parse(" nvim : my-nvim "),
+        GroupSelector {
+            remote_group: "nvim".to_string(),
+            local_alias: Some("my-nvim".to_string()),
+        }
+    );
+}
+
+#[test]
+fn clone_with_local_config_rejects_outside_home_before_network() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let dotler_dir = home.join(".config").join("dotler");
+    fs::create_dir_all(&dotler_dir).unwrap();
+    let cfg_path = dotler_dir.join("config.toml");
+    let outside_dest = tmp.path().join("outside").join("cloned");
+
+    let lock = DotlerLock::new(dotler_dir.join("dotler.lock"))
+        .acquire(Duration::from_millis(500), Duration::from_millis(10))
+        .unwrap();
+    let url = parse_url("file:///nonexistent/repo.git").unwrap();
+
+    let err = clone_repo(
+        &url,
+        &[],
+        None,
+        &outside_dest,
+        Some(&cfg_path),
+        None,
+        None,
+        &lock,
+    )
+    .unwrap_err();
+    assert_eq!(err.error_code(), "CONFIG_ERROR");
+    assert!(!outside_dest.exists());
+}
+
+#[test]
+fn clone_repo_inner_with_local_vault_target_rekeys_enc_and_updates_manifest() {
+    let _mock = crate::crypto::keyring::MockKeyringGuard::new();
+    unsafe {
+        std::env::remove_var(crate::crypto::keyring::PASSPHRASE_ENV_VAR);
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let dotler_dir = home.join(".config").join("dotler");
+    let clone_dest = home.join("cloned-dots");
+    fs::create_dir_all(&dotler_dir).unwrap();
+
+    let pass_local = SecretString::new("local-clone-pass-111".to_string());
+    let pass_remote = SecretString::new("remote-clone-pass-222".to_string());
+    let (vcfg_local, vkey_local, _) = init_vault(&pass_local).unwrap();
+    let (vcfg_remote, vkey_remote, _) = init_vault(&pass_remote).unwrap();
+
+    let cfg_path = dotler_dir.join("config.toml");
+    crate::crypto::keyring::OsKeyring::set_for_vault(&vcfg_local.vault_id, &pass_local).unwrap();
+    crate::crypto::keyring::OsKeyring::set_for_vault(&vcfg_remote.vault_id, &pass_remote).unwrap();
+
+    let enc_payload = vkey_remote
+        .encrypt_file(b"TOKEN=from_remote\n")
+        .unwrap()
+        .to_bytes();
+    let remote_toml = format!(
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \".token enc\"\n",
+        vcfg_remote.vault_id, vcfg_remote.password_slot, vcfg_remote.recovery_slot
+    );
+    let (_git_tmp, bare_url) =
+        create_test_bare_repo(&remote_toml, &[("sec/.token.dotler.enc", &enc_payload)]);
+
+    let lock = DotlerLock::new(dotler_dir.join("dotler.lock"))
+        .acquire(Duration::from_millis(500), Duration::from_millis(10))
+        .unwrap();
+    let url = parse_url(&bare_url).unwrap();
+    let mut obs = NoopObserver;
+    let rep = clone_repo_inner(
+        &url,
+        &[],
+        None,
+        &clone_dest,
+        Some(&cfg_path),
+        None,
+        None,
+        Some(LocalVaultRekeyTarget {
+            config: &vcfg_local,
+            use_keyring: true,
+            is_interactive: false,
+        }),
+        &lock,
+        false,
+        &mut obs,
+    )
+    .unwrap();
+    assert_eq!(rep.destination, clone_dest);
+
+    let cloned_enc =
+        EncryptedFile::from_bytes(&fs::read(clone_dest.join("sec/.token.dotler.enc")).unwrap())
+            .unwrap();
+    assert_eq!(cloned_enc.vault_id, vkey_local.vault_id_bytes());
+    assert_eq!(
+        vkey_local
+            .decrypt_file(&cloned_enc)
+            .unwrap()
+            .expose_secret(),
+        b"TOKEN=from_remote\n"
+    );
+    let cloned_manifest = RepoConfig::load(&clone_dest.join("dotler.toml")).unwrap();
+    assert_eq!(cloned_manifest.vault.unwrap().vault_id, vcfg_local.vault_id);
+    let reloaded_cfg = LocalConfig::load(&cfg_path).unwrap();
+    assert_eq!(
+        reloaded_cfg.repos.get("cloned-dots").map(String::as_str),
+        Some("~/cloned-dots")
+    );
+}

@@ -1,5 +1,6 @@
 //! Workspace initialization and unified static/format validation.
 
+mod artifacts;
 #[cfg(test)]
 mod tests;
 mod verify;

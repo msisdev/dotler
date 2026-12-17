@@ -1,6 +1,8 @@
 //! Local dotfile collection (`import`) and synchronization engine facade.
 
+mod helpers;
 mod import;
+mod import_io;
 #[cfg(test)]
 mod tests;
 
@@ -13,11 +15,16 @@ use crate::config::local::expand_tilde;
 use crate::config::repo::{OsInfo, RepoConfig, is_cwd_group_path, is_home_group_path};
 pub use crate::config::state::{ATOMIC_REPLACE_RETRIES, TMP_FILE_PREFIX, write_file_safe};
 use crate::config::state::{DotlerLockGuard, StateDb, SyncedFileRecord};
+use crate::core::context::{CoreContext, ResolvedRepoContext};
 use crate::crypto::vault::VaultKey;
 use crate::engine::EngineError;
 pub use crate::engine::check::{FileActionPlan, FileSyncStatus, plan};
 pub use crate::engine::export::{export_files, run_export};
 pub use crate::engine::tidy::{TidyOrphanPolicy, TidyReport, tidy, tidy_groups};
+pub(crate) use helpers::{
+    collect_filtered_sync_plans, expand_cwd_group_path, expand_home_group_path,
+    unlock_vault_for_groups,
+};
 pub use import::{import_files, run_import};
 
 fn is_zero(n: &usize) -> bool {
@@ -72,6 +79,28 @@ impl<'a> SyncEngine<'a> {
         }
     }
 
+    pub(crate) fn from_resolved(
+        ctx: &CoreContext,
+        resolved: &'a ResolvedRepoContext,
+        state_db: &'a StateDb,
+        vault_key: Option<&'a VaultKey>,
+    ) -> Self {
+        let mut engine = Self::new(
+            &resolved.label,
+            &resolved.repo_path,
+            &resolved.repo_config,
+            state_db,
+            resolved.devices.clone(),
+            resolved.os_info.clone(),
+            vault_key,
+        )
+        .with_skip_encrypted(ctx.skip_encrypted);
+        if let Some(ref cwd) = ctx.cwd_override {
+            engine = engine.with_cwd(cwd);
+        }
+        engine
+    }
+
     pub fn with_home_dir(mut self, home: impl Into<PathBuf>) -> Self {
         self.home_dir = Some(home.into());
         self
@@ -108,33 +137,12 @@ impl<'a> SyncEngine<'a> {
     ) -> Result<(PathBuf, PathBuf), EngineError> {
         if is_home_group_path(base_str) {
             let home = self.effective_home_dir();
-            let rel = base_str.strip_prefix("~/").unwrap_or("").trim_matches('/');
-            let target = if rel.is_empty() {
-                home.clone()
-            } else {
-                home.join(rel)
-            };
-            return Ok((target, home));
+            return Ok((expand_home_group_path(base_str, &home), home));
         }
-
         if is_cwd_group_path(base_str) {
             let cwd = self.effective_cwd()?;
-            let mut rel = base_str
-                .strip_prefix('.')
-                .unwrap_or(base_str)
-                .trim_start_matches('/');
-            while let Some(next) = rel.strip_prefix("./") {
-                rel = next.trim_start_matches('/');
-            }
-            let rel = rel.trim_end_matches('/');
-            let target = if rel.is_empty() || rel == "." {
-                cwd.clone()
-            } else {
-                cwd.join(rel)
-            };
-            return Ok((target, cwd));
+            return Ok((expand_cwd_group_path(base_str, &cwd), cwd));
         }
-
         Ok((PathBuf::from(base_str), self.effective_home_dir()))
     }
 
@@ -212,36 +220,4 @@ impl<'a> SyncEngine<'a> {
     ) -> Result<TidyReport, EngineError> {
         crate::engine::tidy::tidy_groups(self, group_filters, lock, policy, dry_run)
     }
-}
-
-pub(crate) fn collect_group_plans(
-    engine: &SyncEngine,
-    groups: &[String],
-    lock: &DotlerLockGuard,
-) -> Result<Vec<FileActionPlan>, EngineError> {
-    if groups.is_empty() {
-        return plan(engine, None, lock);
-    }
-    for g in groups {
-        if !engine
-            .repo_config
-            .groups
-            .keys()
-            .any(|k| crate::config::repo::group_matches_filter(k, g))
-        {
-            return Err(EngineError::GroupNotFound {
-                group: g.clone(),
-                available: engine.repo_config.groups.keys().cloned().collect(),
-            });
-        }
-    }
-    let all = plan(engine, None, lock)?;
-    Ok(all
-        .into_iter()
-        .filter(|p| {
-            groups
-                .iter()
-                .any(|f| crate::config::repo::group_matches_filter(&p.group_name, f))
-        })
-        .collect())
 }

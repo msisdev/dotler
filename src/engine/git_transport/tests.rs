@@ -1,5 +1,8 @@
 //! Unit tests for pure-Rust Git HTTP transport, bounded text fetching, and `TempDirGuard`.
 
+use std::fs;
+use std::io::{Read, Write};
+
 use super::*;
 
 #[test]

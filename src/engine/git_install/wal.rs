@@ -33,7 +33,6 @@ pub(super) fn execute_install_wal(
     let total = planned.len();
 
     for item in planned {
-        let _ = &item.source_path;
         let target_str = item.target_file_path.to_string_lossy().to_string();
 
         let existing = state.get_installed_file(&target_str)?;
@@ -105,21 +104,72 @@ pub fn uninstall_remote_with_observer(
     dry_run: bool,
     observer: &mut dyn CommandObserver,
 ) -> Result<UninstallReport, EngineError> {
-    let all_records = state.list_installed_files(None)?;
-    let filtered_records: Vec<InstalledFileRecord> = if groups.is_empty() {
-        all_records
-    } else {
-        all_records
-            .into_iter()
-            .filter(|r| {
-                groups
-                    .iter()
-                    .any(|g| group_matches_filter(&r.group_name, g))
-            })
-            .collect()
-    };
+    let filtered_records = filter_installed_records(state.list_installed_files(None)?, groups);
+    let preview_entries = build_uninstall_preview(&filtered_records);
 
-    let preview_entries: Vec<PlanPreviewEntry> = filtered_records
+    let approved = observer.confirm_plan(&preview_entries, dry_run)?;
+    if !dry_run && !approved {
+        return Ok(UninstallReport {
+            removed_files: Vec::new(),
+            restored_backups: Vec::new(),
+        });
+    }
+
+    let mut removed_files = Vec::new();
+    let mut restored_backups = Vec::new();
+    let total = filtered_records.len();
+    let backups_root = resolve_backups_root(state);
+    let home = resolve_home_for_config_path(state.path());
+
+    for record in filtered_records {
+        let group_base = resolve_installed_group_base(
+            Path::new(&record.target_path),
+            &record.relative_path,
+            &home,
+        );
+        rollback_installed_record(
+            &record,
+            &group_base,
+            &backups_root,
+            state,
+            dry_run,
+            &mut removed_files,
+            &mut restored_backups,
+        )?;
+        if !dry_run {
+            observer.on_file_progress(&record.group_name, &group_base, &record.relative_path, None);
+        }
+    }
+
+    if !dry_run && total > 0 {
+        observer.finish_progress();
+    }
+
+    Ok(UninstallReport {
+        removed_files,
+        restored_backups,
+    })
+}
+
+fn filter_installed_records(
+    all_records: Vec<InstalledFileRecord>,
+    groups: &[String],
+) -> Vec<InstalledFileRecord> {
+    if groups.is_empty() {
+        return all_records;
+    }
+    all_records
+        .into_iter()
+        .filter(|r| {
+            groups
+                .iter()
+                .any(|g| group_matches_filter(&r.group_name, g))
+        })
+        .collect()
+}
+
+fn build_uninstall_preview(records: &[InstalledFileRecord]) -> Vec<PlanPreviewEntry> {
+    records
         .iter()
         .map(|record| {
             let target = PathBuf::from(&record.target_path);
@@ -150,68 +200,53 @@ pub fn uninstall_remote_with_observer(
                 direction: PlanDirection::PlainToOs,
             }
         })
-        .collect();
+        .collect()
+}
 
-    let approved = observer.confirm_plan(&preview_entries, dry_run)?;
-    if !dry_run && !approved {
-        return Ok(UninstallReport {
-            removed_files: Vec::new(),
-            restored_backups: Vec::new(),
-        });
+fn rollback_installed_record(
+    record: &InstalledFileRecord,
+    group_base: &Path,
+    backups_root: &Path,
+    state: &StateDb,
+    dry_run: bool,
+    removed_files: &mut Vec<PathBuf>,
+    restored_backups: &mut Vec<PathBuf>,
+) -> Result<(), EngineError> {
+    let target = PathBuf::from(&record.target_path);
+    let bp = record.backup_path.as_deref().map(PathBuf::from);
+    if let Some(ref backup_path) = bp
+        && backup_path.is_file()
+    {
+        if !dry_run {
+            let backup_bytes = fs::read(backup_path)?;
+            write_file_safe(&target, &backup_bytes)?;
+            state.remove_installed_file(&record.target_path)?;
+            let _ = fs::remove_file(backup_path);
+            prune_empty_parent_dirs(backup_path, backups_root);
+        }
+        restored_backups.push(target);
+    } else {
+        if !dry_run {
+            if target.is_file() || is_symlink(&target) {
+                let _ = fs::remove_file(&target);
+            }
+            prune_empty_parent_dirs(&target, group_base);
+            if let Some(ref backup_path) = bp {
+                prune_empty_parent_dirs(backup_path, backups_root);
+            }
+            state.remove_installed_file(&record.target_path)?;
+        }
+        removed_files.push(target);
     }
+    Ok(())
+}
 
-    let mut removed_files = Vec::new();
-    let mut restored_backups = Vec::new();
-    let total = filtered_records.len();
-    let backups_root = if let Some(dotler_dir) = state.path().parent() {
+fn resolve_backups_root(state: &StateDb) -> PathBuf {
+    if let Some(dotler_dir) = state.path().parent() {
         dotler_dir.join(BACKUPS_DIR_NAME)
     } else {
         expand_tilde(BACKUPS_DIR_PATH)
-    };
-    let home = resolve_home_for_config_path(state.path());
-
-    for record in filtered_records {
-        let target = PathBuf::from(&record.target_path);
-        let group_base = resolve_installed_group_base(&target, &record.relative_path, &home);
-        let bp = record.backup_path.as_deref().map(PathBuf::from);
-        if let Some(ref backup_path) = bp
-            && backup_path.is_file()
-        {
-            if !dry_run {
-                let backup_bytes = fs::read(backup_path)?;
-                write_file_safe(&target, &backup_bytes)?;
-                state.remove_installed_file(&record.target_path)?;
-                let _ = fs::remove_file(backup_path);
-                prune_empty_parent_dirs(backup_path, &backups_root);
-            }
-            restored_backups.push(target);
-        } else {
-            if !dry_run {
-                if target.is_file() || is_symlink(&target) {
-                    let _ = fs::remove_file(&target);
-                }
-                prune_empty_parent_dirs(&target, &group_base);
-                if let Some(ref backup_path) = bp {
-                    prune_empty_parent_dirs(backup_path, &backups_root);
-                }
-                state.remove_installed_file(&record.target_path)?;
-            }
-            removed_files.push(target);
-        }
-
-        if !dry_run {
-            observer.on_file_progress(&record.group_name, &group_base, &record.relative_path, None);
-        }
     }
-
-    if !dry_run && total > 0 {
-        observer.finish_progress();
-    }
-
-    Ok(UninstallReport {
-        removed_files,
-        restored_backups,
-    })
 }
 
 fn create_backup_file(
@@ -222,16 +257,9 @@ fn create_backup_file(
     state: &StateDb,
 ) -> Result<String, EngineError> {
     let group_rel = group_repo_rel_path(group_name);
-    let backup_root = if let Some(dotler_dir) = state.path().parent() {
-        dotler_dir
-            .join(BACKUPS_DIR_NAME)
-            .join(timestamp.to_string())
-            .join(&group_rel)
-    } else {
-        expand_tilde(BACKUPS_DIR_PATH)
-            .join(timestamp.to_string())
-            .join(&group_rel)
-    };
+    let backup_root = resolve_backups_root(state)
+        .join(timestamp.to_string())
+        .join(&group_rel);
     let dest = backup_root.join(rel);
     let source_bytes = fs::read(source)?;
     write_file_safe(&dest, &source_bytes)?;

@@ -8,6 +8,7 @@ use super::*;
 use crate::config::repo::{OsInfo, RepoConfig};
 use crate::config::state::{DotlerLock, StateDb, SyncedFileRecord};
 use crate::crypto::{SecretString, VaultKey, init_vault};
+use crate::engine::check::plan;
 
 struct TidyTestEnv {
     _tmp: tempfile::TempDir,

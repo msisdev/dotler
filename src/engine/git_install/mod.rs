@@ -1,6 +1,8 @@
 //! WAL-backed remote installation (`git install`) and atomic rollback (`git uninstall`).
 
+mod decode;
 mod plan;
+mod target_path;
 #[cfg(test)]
 mod tests;
 mod wal;
@@ -9,8 +11,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::local::resolve_home_for_config_path;
-use crate::config::repo::OsInfo;
 use crate::config::state::{DotlerLockGuard, StateDb};
 use crate::core::context::CoreContext;
 use crate::crypto::vault::VaultKey;
@@ -21,7 +21,7 @@ use crate::engine::remote::{RemoteRepoUrl, discover_manifests_in_tree, parse_url
 
 pub use wal::{uninstall_remote, uninstall_remote_with_observer};
 
-use plan::{InstallScanContext, InstallVaultResolver, collect_group_install_files};
+use plan::plan_remote_install;
 use wal::execute_install_wal;
 
 pub const BACKUPS_DIR_NAME: &str = "backups";
@@ -58,7 +58,6 @@ pub struct UninstallReport {
 pub(super) struct PlannedInstallFile {
     pub(super) group_name: String,
     pub(super) target_base: PathBuf,
-    pub(super) source_path: PathBuf,
     pub(super) clean_rel: String,
     pub(super) target_file_path: PathBuf,
     pub(super) file_content: Vec<u8>,
@@ -76,55 +75,9 @@ pub fn install_remote_with_request(
     let discovered =
         discover_manifests_in_tree(temp_dir.path(), req.url.subpath.as_deref(), &req.url.raw)?;
     let primary = &discovered[0];
-    let repo_config = &primary.config;
 
-    let target_groups: Vec<String> = repo_config
-        .matching_groups(req.groups)
-        .map_err(|missing| EngineError::GroupNotFound {
-            group: missing,
-            available: repo_config.groups.keys().cloned().collect(),
-        })?
-        .into_iter()
-        .filter(|g| !repo_config.is_anchor_only_group(g))
-        .map(str::to_string)
-        .collect();
-
-    let os_info = OsInfo::detect();
-    let home = resolve_home_for_config_path(state.path());
-    let cwd = match req.cwd_override {
-        Some(dir) => dir.to_path_buf(),
-        None => std::env::current_dir()?,
-    };
-    let scan_ctx = InstallScanContext {
-        url: req.url,
-        repo_config,
-        manifest_dir: &primary.manifest_dir,
-        groups: req.groups,
-        path_override: req.path_override,
-        devices: req.devices,
-        os_info: &os_info,
-        home: &home,
-        cwd: &cwd,
-    };
-    let mut vault_resolver = InstallVaultResolver {
-        repo_config,
-        use_keyring: req.use_keyring,
-        is_interactive: req.is_interactive,
-        vault_key_override: req.vault_key_override,
-        unlocked: None,
-    };
-    let mut planned = Vec::new();
-    let mut preview_entries = Vec::new();
-
-    for g_name in &target_groups {
-        collect_group_install_files(
-            &scan_ctx,
-            g_name,
-            &mut vault_resolver,
-            &mut planned,
-            &mut preview_entries,
-        )?;
-    }
+    let (planned, preview_entries) =
+        plan_remote_install(req, &primary.config, &primary.manifest_dir, state.path())?;
 
     let approved = observer.confirm_plan(&preview_entries, req.dry_run)?;
     if req.dry_run {
@@ -155,19 +108,17 @@ pub fn install_remote(
     lock: &DotlerLockGuard,
 ) -> Result<InstallReport, EngineError> {
     let mut noop = NoopObserver;
-    let req = InstallRequest {
+    install_remote_with_observer(
         url,
         groups,
         path_override,
         branch,
         devices,
-        dry_run: false,
-        use_keyring: true,
-        is_interactive: false,
-        vault_key_override: None,
-        cwd_override: None,
-    };
-    install_remote_with_request(&req, state, lock, &mut noop)
+        state,
+        lock,
+        false,
+        &mut noop,
+    )
 }
 
 /// Installs remote repository dotfiles via Write-Ahead Logging and per-file backups.
@@ -183,19 +134,20 @@ pub fn install_remote_with_observer(
     dry_run: bool,
     observer: &mut dyn CommandObserver,
 ) -> Result<InstallReport, EngineError> {
-    let req = InstallRequest {
+    install_remote_with_options(
         url,
         groups,
         path_override,
         branch,
         devices,
+        state,
+        lock,
         dry_run,
-        use_keyring: true,
-        is_interactive: false,
-        vault_key_override: None,
-        cwd_override: None,
-    };
-    install_remote_with_request(&req, state, lock, observer)
+        true,
+        false,
+        None,
+        observer,
+    )
 }
 
 /// Installs remote repository dotfiles with explicit keyring, interactivity, and vault key options.
@@ -214,19 +166,21 @@ pub fn install_remote_with_options(
     vault_key_override: Option<&VaultKey>,
     observer: &mut dyn CommandObserver,
 ) -> Result<InstallReport, EngineError> {
-    let req = InstallRequest {
+    install_remote_with_cwd(
         url,
         groups,
         path_override,
         branch,
         devices,
+        state,
+        lock,
         dry_run,
         use_keyring,
         is_interactive,
         vault_key_override,
-        cwd_override: None,
-    };
-    install_remote_with_request(&req, state, lock, observer)
+        None,
+        observer,
+    )
 }
 
 /// Installs remote repository dotfiles with explicit working directory resolution for `.`/`./...` paths.

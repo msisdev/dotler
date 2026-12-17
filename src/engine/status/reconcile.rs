@@ -4,17 +4,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::repo::{
-    SelectionMode, SelectionRule, evaluate_selection, render_home_template, unrender_home_template,
+    SelectionMode, SelectionRule, evaluate_selection, unrender_home_template,
     validate_os_target_path_with_home,
 };
-use crate::crypto::ExposeSecret;
-use crate::crypto::vault::{
-    CONTENT_ENC_SUFFIX, EncryptedFile, FULL_ENC_SUFFIX, FullEncryptedFile,
-    LEGACY_CONTENT_ENC_SUFFIX, is_legacy_dotler_archive_bytes,
-};
+use crate::crypto::vault::{CONTENT_ENC_SUFFIX, FULL_ENC_SUFFIX};
 use crate::engine::EngineError;
 use crate::engine::sync::SyncEngine;
 
+use super::hash::{
+    RepoCandidatePaths, compute_repo_hash_and_mismatch, has_legacy_encrypted_archive,
+};
 use super::{FileActionPlan, FileSyncStatus};
 
 pub(super) struct GroupPlanContext<'a> {
@@ -27,12 +26,6 @@ pub(super) struct GroupPlanContext<'a> {
     pub(super) in_project_repo: bool,
     pub(super) delegated_subpaths: &'a [String],
     pub(super) rules: &'a [SelectionRule],
-}
-
-struct RepoCandidatePaths<'a> {
-    plain: &'a Path,
-    content_enc: &'a Path,
-    full_enc: Option<&'a Path>,
 }
 
 pub(super) fn build_file_plan(
@@ -48,28 +41,10 @@ pub(super) fn build_file_plan(
         .get_synced_file(&target_os_path.to_string_lossy())?;
     let db_hash = db_record.as_ref().map(|r| r.file_hash.clone());
 
-    if mode.is_none() || mode == Some(SelectionMode::Exclude) {
-        let orphan_is_encrypted = ctx
-            .group_repo_dir
-            .join(format!("{rel_path}{CONTENT_ENC_SUFFIX}"))
-            .is_file();
-        return Ok(db_record.map(|_| FileActionPlan {
-            repo_label: ctx.engine.repo_label.clone(),
-            group_name: ctx.group_name.to_string(),
-            repo_file_path: ctx.group_repo_dir.join(&rel_path),
-            relative_path: rel_path,
-            target_os_path,
-            status: FileSyncStatus::Orphaned,
-            is_encrypted: orphan_is_encrypted,
-            is_full_encrypted: false,
-            is_template: false,
-            os_hash: None,
-            repo_hash: None,
-            db_hash,
-        }));
-    }
+    let Some(mode_val) = mode.filter(|m| *m != SelectionMode::Exclude) else {
+        return Ok(db_record.map(|_| build_orphan_plan(ctx, rel_path, target_os_path, db_hash)));
+    };
 
-    let mode_val = mode.unwrap();
     validate_os_target_path_with_home(&target_os_path, ctx.boundary_dir, ctx.home_dir)?;
     let is_encrypted = mode_val.is_encrypted();
     let is_full_encrypted = mode_val.is_full_encrypted();
@@ -133,133 +108,30 @@ pub(super) fn build_file_plan(
     }))
 }
 
-fn has_legacy_encrypted_archive(ctx: &GroupPlanContext<'_>, rel_path: &str) -> bool {
-    let expected_vid = ctx
-        .engine
-        .repo_config
-        .vault
-        .as_ref()
-        .map(|v| v.vault_id.as_str());
-    let is_legacy_file = |p: &Path| {
-        p.is_file()
-            && fs::read(p)
-                .map(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
-                .unwrap_or(false)
-    };
-    let legacy_enc = ctx
-        .group_repo_dir
-        .join(format!("{rel_path}{LEGACY_CONTENT_ENC_SUFFIX}"));
-    if is_legacy_file(&legacy_enc) {
-        return true;
-    }
-    ctx.engine.vault_key.is_some_and(|k| {
-        let legacy_fenc = ctx.group_repo_dir.join(format!(
-            "{}{}",
-            k.derive_full_enc_token(rel_path),
-            crate::crypto::LEGACY_FULL_ENC_SUFFIX
-        ));
-        is_legacy_file(&legacy_fenc)
-    })
-}
-
-fn compute_repo_hash_and_mismatch(
+fn build_orphan_plan(
     ctx: &GroupPlanContext<'_>,
-    rel_path: &str,
-    mode: SelectionMode,
-    paths: &RepoCandidatePaths<'_>,
-    has_legacy_archive: bool,
-) -> Result<(Option<String>, bool), EngineError> {
-    let is_template = mode.is_template();
-    let fenc_exists = paths.full_enc.is_some_and(Path::is_file);
-    if has_legacy_archive {
-        return Ok((None, true));
+    rel_path: String,
+    target_os_path: PathBuf,
+    db_hash: Option<String>,
+) -> FileActionPlan {
+    let orphan_is_encrypted = ctx
+        .group_repo_dir
+        .join(format!("{rel_path}{CONTENT_ENC_SUFFIX}"))
+        .is_file();
+    FileActionPlan {
+        repo_label: ctx.engine.repo_label.clone(),
+        group_name: ctx.group_name.to_string(),
+        repo_file_path: ctx.group_repo_dir.join(&rel_path),
+        relative_path: rel_path,
+        target_os_path,
+        status: FileSyncStatus::Orphaned,
+        is_encrypted: orphan_is_encrypted,
+        is_full_encrypted: false,
+        is_template: false,
+        os_hash: None,
+        repo_hash: None,
+        db_hash,
     }
-
-    if mode.is_full_encrypted() {
-        if paths.plain.is_file() || paths.content_enc.is_file() {
-            return Ok((None, true));
-        }
-        if let (Some(key), Some(fenc_path)) = (ctx.engine.vault_key, paths.full_enc)
-            && fenc_path.is_file()
-        {
-            if let Some(fname) = fenc_path.file_name().and_then(|s| s.to_str())
-                && let Ok(bytes) = fs::read(fenc_path)
-                && let Ok(fenc_file) = FullEncryptedFile::from_bytes(&bytes)
-                && let Ok((dec_rel, plain)) = key.decrypt_full_file(fname, &fenc_file)
-                && dec_rel == rel_path
-            {
-                return Ok((
-                    Some(hash_maybe_template(
-                        plain.expose_secret(),
-                        is_template,
-                        ctx.home_dir,
-                        rel_path,
-                    )?),
-                    false,
-                ));
-            }
-            return Ok((None, true));
-        }
-        return Ok((None, false));
-    }
-
-    if mode.is_content_encrypted() {
-        if paths.plain.is_file() || fenc_exists {
-            return Ok((None, true));
-        }
-        if paths.content_enc.is_file()
-            && let Some(key) = ctx.engine.vault_key
-        {
-            if let Ok(bytes) = fs::read(paths.content_enc)
-                && let Ok(enc_file) = EncryptedFile::from_bytes(&bytes)
-                && let Ok(plain) = key.decrypt_file(&enc_file)
-            {
-                return Ok((
-                    Some(hash_maybe_template(
-                        plain.expose_secret(),
-                        is_template,
-                        ctx.home_dir,
-                        rel_path,
-                    )?),
-                    false,
-                ));
-            }
-            return Ok((None, true));
-        }
-        return Ok((None, false));
-    }
-
-    if paths.content_enc.is_file() || fenc_exists {
-        return Ok((None, true));
-    }
-    if paths.plain.is_file()
-        && let Ok(bytes) = fs::read(paths.plain)
-    {
-        return Ok((
-            Some(hash_maybe_template(
-                &bytes,
-                is_template,
-                ctx.home_dir,
-                rel_path,
-            )?),
-            false,
-        ));
-    }
-    Ok((None, false))
-}
-
-fn hash_maybe_template(
-    bytes: &[u8],
-    is_template: bool,
-    home_dir: &Path,
-    rel_path: &str,
-) -> Result<String, EngineError> {
-    let rendered = if is_template {
-        render_home_template(bytes, home_dir, rel_path)?
-    } else {
-        bytes.to_vec()
-    };
-    Ok(blake3::hash(&rendered).to_hex().to_string())
 }
 
 fn classify_sync_status(

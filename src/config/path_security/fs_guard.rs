@@ -1,180 +1,24 @@
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::config::ConfigError;
 
-pub struct WalkEntry {
-    path: PathBuf,
-    file_name: std::ffi::OsString,
-    file_type: fs::FileType,
-    depth: usize,
-}
+use super::walk::{WalkDir, is_symlink, resolve_with_existing_ancestors};
 
-impl WalkEntry {
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub fn file_name(&self) -> &std::ffi::OsStr {
-        &self.file_name
-    }
-
-    pub fn file_type(&self) -> fs::FileType {
-        self.file_type
-    }
-
-    pub fn depth(&self) -> usize {
-        self.depth
-    }
-}
-
-pub struct WalkDir {
-    root: PathBuf,
-    min_depth: usize,
-}
-
-impl WalkDir {
-    pub fn new(root: impl AsRef<Path>) -> Self {
-        Self {
-            root: root.as_ref().to_path_buf(),
-            min_depth: 0,
-        }
-    }
-
-    pub fn min_depth(mut self, depth: usize) -> Self {
-        self.min_depth = depth;
-        self
-    }
-
-    pub fn filter_entry<P>(self, mut predicate: P) -> std::vec::IntoIter<std::io::Result<WalkEntry>>
-    where
-        P: FnMut(&WalkEntry) -> bool,
-    {
-        let mut out = Vec::new();
-        Self::collect_entries(&self.root, 0, self.min_depth, &mut predicate, &mut out);
-        out.into_iter()
-    }
-
-    fn collect_entries<P>(
-        path: &Path,
-        depth: usize,
-        min_depth: usize,
-        predicate: &mut P,
-        out: &mut Vec<std::io::Result<WalkEntry>>,
-    ) where
-        P: FnMut(&WalkEntry) -> bool,
-    {
-        let meta = match fs::symlink_metadata(path) {
-            Ok(m) => m,
-            Err(e) => {
-                out.push(Err(e));
-                return;
-            }
-        };
-        let file_type = meta.file_type();
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_os_string())
-            .unwrap_or_else(|| path.as_os_str().to_os_string());
-        let entry = WalkEntry {
-            path: path.to_path_buf(),
-            file_name,
-            file_type,
-            depth,
-        };
-        if !predicate(&entry) {
-            return;
-        }
-        let is_real_dir = file_type.is_dir() && !file_type.is_symlink();
-        if depth >= min_depth {
-            out.push(Ok(entry));
-        }
-        if is_real_dir {
-            match fs::read_dir(path) {
-                Ok(rd) => {
-                    let mut children: Vec<PathBuf> =
-                        rd.filter_map(|r| r.ok().map(|e| e.path())).collect();
-                    children.sort();
-                    for child in children {
-                        Self::collect_entries(&child, depth + 1, min_depth, predicate, out);
-                    }
-                }
-                Err(e) => out.push(Err(e)),
-            }
-        }
-    }
-}
-
-impl IntoIterator for WalkDir {
-    type Item = std::io::Result<WalkEntry>;
-    type IntoIter = std::vec::IntoIter<std::io::Result<WalkEntry>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.filter_entry(|_| true)
-    }
-}
-
-/// Returns true if `path` itself is a symbolic link (including broken/dangling links).
-pub fn is_symlink(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-}
-
-/// Recursively removes empty parent directories starting from `file_path.parent()` upward,
-/// stopping immediately upon reaching `stop_at_root`, encountering a non-empty directory,
-/// or encountering a symbolic link or filesystem error.
-pub fn prune_empty_parent_dirs(file_path: &Path, stop_at_root: &Path) {
-    let stop_root = normalize_lexical_path(stop_at_root);
-    if stop_root.as_os_str().is_empty() {
-        return;
-    }
-    let normalized_file = normalize_lexical_path(file_path);
-    let Some(parent) = normalized_file.parent() else {
-        return;
-    };
-    let Ok(rel_parent) = parent.strip_prefix(&stop_root) else {
-        return;
-    };
-    if rel_parent.as_os_str().is_empty() {
-        return;
-    }
-
-    // Verify no intermediate ancestor below `stop_root` is a symbolic link before pruning upward.
-    let mut probe = stop_root.clone();
-    for comp in rel_parent.components() {
-        probe.push(comp);
-        if is_symlink(&probe) {
-            return;
-        }
-    }
-
-    let mut current = Some(parent);
-    while let Some(dir) = current {
-        if dir == stop_root || !dir.starts_with(&stop_root) {
-            break;
-        }
-        let Ok(meta) = fs::symlink_metadata(dir) else {
-            break;
-        };
-        let file_type = meta.file_type();
-        if file_type.is_symlink() || !file_type.is_dir() {
-            break;
-        }
-        if fs::remove_dir(dir).is_err() {
-            break;
-        }
-        current = dir.parent();
+fn hard_blocked_path(path: &Path, reason: impl Into<String>) -> ConfigError {
+    ConfigError::HardBlockedPath {
+        path: path.display().to_string(),
+        reason: reason.into(),
     }
 }
 
 /// Rejects any symbolic link (file, directory, or broken link) inside a repository directory.
 pub fn validate_dir_no_symlinks(dir: &Path) -> Result<(), ConfigError> {
     if is_symlink(dir) {
-        return Err(ConfigError::HardBlockedPath {
-            path: dir.display().to_string(),
-            reason: "symbolic links are prohibited inside a dotler repository".to_string(),
-        });
+        return Err(hard_blocked_path(
+            dir,
+            "symbolic links are prohibited inside a dotler repository",
+        ));
     }
     if !dir.exists() {
         return Ok(());
@@ -189,50 +33,13 @@ pub fn validate_dir_no_symlinks(dir: &Path) -> Result<(), ConfigError> {
             continue;
         }
         if entry.file_type().is_symlink() || is_symlink(p) {
-            return Err(ConfigError::HardBlockedPath {
-                path: p.display().to_string(),
-                reason: "symbolic links are prohibited inside a dotler repository".to_string(),
-            });
+            return Err(hard_blocked_path(
+                p,
+                "symbolic links are prohibited inside a dotler repository",
+            ));
         }
     }
     Ok(())
-}
-
-pub(crate) fn normalize_lexical_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-pub(crate) fn resolve_with_existing_ancestors(path: &Path) -> PathBuf {
-    let lexical = normalize_lexical_path(path);
-    let mut current = lexical.as_path();
-    while let Some(parent) = current.parent() {
-        if current.exists() {
-            if let Ok(canon) = fs::canonicalize(current)
-                && let Ok(tail) = lexical.strip_prefix(current)
-            {
-                if tail.as_os_str().is_empty() {
-                    return canon;
-                }
-                return normalize_lexical_path(&canon.join(tail));
-            }
-            break;
-        }
-        if parent == current {
-            break;
-        }
-        current = parent;
-    }
-    lexical
 }
 
 fn check_within_boundary_and_unprotected(
@@ -243,27 +50,27 @@ fn check_within_boundary_and_unprotected(
     boundary_label: &str,
 ) -> Result<(), ConfigError> {
     if !resolved_path.starts_with(canonical_boundary) {
-        return Err(ConfigError::HardBlockedPath {
-            path: original_path.display().to_string(),
-            reason: format!(
+        return Err(hard_blocked_path(
+            original_path,
+            format!(
                 "path target '{}' escapes {boundary_label}",
                 resolved_path.display()
             ),
-        });
+        ));
     }
     if resolved_path == canonical_dotler_dir || resolved_path.starts_with(canonical_dotler_dir) {
-        return Err(ConfigError::HardBlockedPath {
-            path: original_path.display().to_string(),
-            reason: "path target cannot point inside ~/.config/dotler".to_string(),
-        });
+        return Err(hard_blocked_path(
+            original_path,
+            "path target cannot point inside ~/.config/dotler",
+        ));
     }
     if let Ok(rel) = resolved_path.strip_prefix(canonical_boundary)
         && rel.components().any(|c| c.as_os_str() == ".git")
     {
-        return Err(ConfigError::HardBlockedPath {
-            path: original_path.display().to_string(),
-            reason: "path target cannot point inside a .git directory".to_string(),
-        });
+        return Err(hard_blocked_path(
+            original_path,
+            "path target cannot point inside a .git directory",
+        ));
     }
     Ok(())
 }
@@ -281,19 +88,19 @@ fn resolve_boundary_and_dotler(
     if canonical_boundary == canonical_dotler_dir
         || canonical_boundary.starts_with(&canonical_dotler_dir)
     {
-        return Err(ConfigError::HardBlockedPath {
-            path: boundary_dir.display().to_string(),
-            reason: "boundary directory cannot point inside ~/.config/dotler".to_string(),
-        });
+        return Err(hard_blocked_path(
+            boundary_dir,
+            "boundary directory cannot point inside ~/.config/dotler",
+        ));
     }
     if canonical_boundary
         .components()
         .any(|c| c.as_os_str() == ".git")
     {
-        return Err(ConfigError::HardBlockedPath {
-            path: boundary_dir.display().to_string(),
-            reason: "boundary directory cannot point inside a .git directory".to_string(),
-        });
+        return Err(hard_blocked_path(
+            boundary_dir,
+            "boundary directory cannot point inside a .git directory",
+        ));
     }
 
     let label = if canonical_boundary == canonical_home {
@@ -302,6 +109,22 @@ fn resolve_boundary_and_dotler(
         "current directory ('.')"
     };
     Ok((canonical_boundary, canonical_dotler_dir, label))
+}
+
+fn resolve_broken_symlink_target(
+    target_os_path: &Path,
+    boundary_dir: &Path,
+) -> Result<PathBuf, ConfigError> {
+    let link_target = fs::read_link(target_os_path)?;
+    let parent = target_os_path.parent().unwrap_or(boundary_dir);
+    let canonical_parent =
+        fs::canonicalize(parent).unwrap_or_else(|_| resolve_with_existing_ancestors(parent));
+    let joined = if link_target.is_absolute() {
+        link_target
+    } else {
+        canonical_parent.join(link_target)
+    };
+    Ok(resolve_with_existing_ancestors(&joined))
 }
 
 /// Validates that an OS target directory (and its existing ancestors) stays within `boundary_dir`
@@ -326,13 +149,13 @@ pub fn validate_os_dir_path_with_home(
     let mut curr_opt = Some(target_dir);
     while let Some(curr) = curr_opt {
         if is_symlink(curr) && !curr.exists() {
-            return Err(ConfigError::HardBlockedPath {
-                path: target_dir.display().to_string(),
-                reason: format!(
+            return Err(hard_blocked_path(
+                target_dir,
+                format!(
                     "directory path '{}' is a broken symbolic link",
                     curr.display()
                 ),
-            });
+            ));
         }
         if curr.exists() {
             let canonical_curr = fs::canonicalize(curr)?;
@@ -344,13 +167,13 @@ pub fn validate_os_dir_path_with_home(
                 boundary_label,
             )?;
             if !canonical_curr.is_dir() {
-                return Err(ConfigError::HardBlockedPath {
-                    path: target_dir.display().to_string(),
-                    reason: format!(
+                return Err(hard_blocked_path(
+                    target_dir,
+                    format!(
                         "target directory path '{}' is not a directory",
                         curr.display()
                     ),
-                });
+                ));
             }
             break;
         }
@@ -389,23 +212,13 @@ pub fn validate_os_target_path_with_home(
                 boundary_label,
             )?;
             if !canonical_target.is_file() {
-                return Err(ConfigError::HardBlockedPath {
-                    path: target_os_path.display().to_string(),
-                    reason: "symbolic link at target file path must point to a regular file"
-                        .to_string(),
-                });
+                return Err(hard_blocked_path(
+                    target_os_path,
+                    "symbolic link at target file path must point to a regular file",
+                ));
             }
         } else {
-            let link_target = fs::read_link(target_os_path)?;
-            let parent = target_os_path.parent().unwrap_or(boundary_dir);
-            let canonical_parent = fs::canonicalize(parent)
-                .unwrap_or_else(|_| resolve_with_existing_ancestors(parent));
-            let joined = if link_target.is_absolute() {
-                link_target
-            } else {
-                canonical_parent.join(link_target)
-            };
-            let resolved = resolve_with_existing_ancestors(&joined);
+            let resolved = resolve_broken_symlink_target(target_os_path, boundary_dir)?;
             check_within_boundary_and_unprotected(
                 target_os_path,
                 &resolved,
@@ -447,21 +260,21 @@ pub fn validate_repo_target_disjointness<'a>(
 
     let manifest_path = canon_repo.join("dotler.toml");
     if resolved_target == manifest_path {
-        return Err(ConfigError::HardBlockedPath {
-            path: target_path.display().to_string(),
-            reason: "target path cannot overwrite repository manifest 'dotler.toml'".to_string(),
-        });
+        return Err(hard_blocked_path(
+            target_path,
+            "target path cannot overwrite repository manifest 'dotler.toml'",
+        ));
     }
 
     for group_name in group_names {
         let group_storage = crate::config::repo::group_repo_dir(&canon_repo, group_name);
         if resolved_target == group_storage || resolved_target.starts_with(&group_storage) {
-            return Err(ConfigError::HardBlockedPath {
-                path: target_path.display().to_string(),
-                reason: format!(
+            return Err(hard_blocked_path(
+                target_path,
+                format!(
                     "target path overlaps repository group storage directory '{group_name}'; rename group '[{group_name}]' to avoid self-conflict"
                 ),
-            });
+            ));
         }
     }
 

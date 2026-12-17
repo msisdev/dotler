@@ -1,5 +1,9 @@
 use super::*;
-use crate::config::selection::rules_have_effective_encryption;
+use crate::config::ConfigError;
+use crate::config::repo::RepoConfig;
+use crate::config::selection::{
+    SelectionMode, evaluate_selection, parse_selection_rules, rules_have_effective_encryption,
+};
 
 fn resolve_with_paths(paths: &[(&str, &str)]) -> Option<String> {
     let mut group = GroupConfig::default();

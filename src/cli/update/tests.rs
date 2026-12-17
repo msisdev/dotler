@@ -1,3 +1,9 @@
+use std::path::Path;
+use std::process::Command;
+
+use sha2::{Digest, Sha256};
+
+use super::install::{TempFileGuard, format_powershell_expand_archive_cmd};
 use super::*;
 
 #[test]

@@ -1,5 +1,8 @@
 //! Install channel detection and target triple resolution for self-updates.
 
+#[cfg(test)]
+mod tests;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -148,6 +151,57 @@ fn is_homebrew_core_receipt(exe_path: &Path) -> bool {
     false
 }
 
+fn detect_user_package_manager(candidate: &str, exe_path: &Path) -> Option<InstallMethod> {
+    let lower = candidate.to_ascii_lowercase();
+    if candidate.contains("/Cellar/dotler/")
+        || candidate.contains("/opt/homebrew/")
+        || candidate.contains("/home/linuxbrew/.linuxbrew/")
+        || candidate.contains("/usr/local/Cellar/")
+    {
+        return Some(if is_homebrew_core_receipt(exe_path) {
+            InstallMethod::HomebrewCore
+        } else {
+            InstallMethod::HomebrewTap
+        });
+    }
+    if lower.contains("/scoop/apps/dotler/") || lower.contains("/scoop/shims/") {
+        return Some(InstallMethod::Scoop);
+    }
+    if lower.contains("/microsoft/winget/packages/") || lower.contains("/windowsapps/") {
+        return Some(InstallMethod::Winget);
+    }
+    if candidate.starts_with("/nix/store/")
+        || candidate.contains("/.nix-profile/")
+        || candidate.contains("/etc/profiles/per-user/")
+    {
+        return Some(InstallMethod::Nix);
+    }
+    if lower.contains("/.cargo/bin/") {
+        return Some(InstallMethod::Cargo);
+    }
+    None
+}
+
+fn detect_system_package_manager(candidate: &str, os_info: &OsInfo) -> Option<InstallMethod> {
+    if !(candidate.starts_with("/usr/bin/")
+        || candidate.starts_with("/bin/")
+        || candidate.starts_with("/sbin/"))
+    {
+        return None;
+    }
+    let distro = os_info
+        .distro
+        .strip_prefix("os-")
+        .unwrap_or(os_info.distro.as_str());
+    Some(match distro {
+        "arch" => InstallMethod::Pacman,
+        "debian" | "ubuntu" => InstallMethod::Apt,
+        "fedora" => InstallMethod::Dnf,
+        "alpine" => InstallMethod::Apk,
+        _ => InstallMethod::SystemPackage,
+    })
+}
+
 /// Detects the installation channel from the executable path and OS distribution metadata.
 pub fn detect_install_method(exe_path: &Path, os_info: &OsInfo) -> InstallMethod {
     let raw_norm = exe_path.to_string_lossy().replace('\\', "/");
@@ -157,54 +211,15 @@ pub fn detect_install_method(exe_path: &Path, os_info: &OsInfo) -> InstallMethod
         .unwrap_or_else(|| raw_norm.clone());
 
     for candidate in [&raw_norm, &canon_norm] {
-        let lower = candidate.to_ascii_lowercase();
-        if candidate.contains("/Cellar/dotler/")
-            || candidate.contains("/opt/homebrew/")
-            || candidate.contains("/home/linuxbrew/.linuxbrew/")
-            || candidate.contains("/usr/local/Cellar/")
-        {
-            return if is_homebrew_core_receipt(exe_path) {
-                InstallMethod::HomebrewCore
-            } else {
-                InstallMethod::HomebrewTap
-            };
-        }
-        if lower.contains("/scoop/apps/dotler/") || lower.contains("/scoop/shims/") {
-            return InstallMethod::Scoop;
-        }
-        if lower.contains("/microsoft/winget/packages/") || lower.contains("/windowsapps/") {
-            return InstallMethod::Winget;
-        }
-        if candidate.starts_with("/nix/store/")
-            || candidate.contains("/.nix-profile/")
-            || candidate.contains("/etc/profiles/per-user/")
-        {
-            return InstallMethod::Nix;
-        }
-        if lower.contains("/.cargo/bin/") {
-            return InstallMethod::Cargo;
+        if let Some(method) = detect_user_package_manager(candidate, exe_path) {
+            return method;
         }
     }
-
     for candidate in [&raw_norm, &canon_norm] {
-        if candidate.starts_with("/usr/bin/")
-            || candidate.starts_with("/bin/")
-            || candidate.starts_with("/sbin/")
-        {
-            let distro = os_info
-                .distro
-                .strip_prefix("os-")
-                .unwrap_or(os_info.distro.as_str());
-            return match distro {
-                "arch" => InstallMethod::Pacman,
-                "debian" | "ubuntu" => InstallMethod::Apt,
-                "fedora" => InstallMethod::Dnf,
-                "alpine" => InstallMethod::Apk,
-                _ => InstallMethod::SystemPackage,
-            };
+        if let Some(method) = detect_system_package_manager(candidate, os_info) {
+            return method;
         }
     }
-
     InstallMethod::Standalone
 }
 
@@ -255,139 +270,4 @@ pub fn detect_release_target(
         archive_name,
         checksum_name,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn dummy_os(distro: &str) -> OsInfo {
-        OsInfo::new(distro, "nux")
-    }
-
-    #[test]
-    fn test_detect_install_method_across_package_managers_and_homebrew_receipt() {
-        let os = dummy_os("ubuntu");
-        assert_eq!(
-            detect_install_method(
-                Path::new("/opt/homebrew/Cellar/dotler/0.2.0/bin/dotler"),
-                &os
-            ),
-            InstallMethod::HomebrewTap
-        );
-        assert_eq!(
-            detect_install_method(Path::new("/home/linuxbrew/.linuxbrew/bin/dotler"), &os),
-            InstallMethod::HomebrewTap
-        );
-
-        let tmp = tempfile::tempdir().unwrap();
-        let keg_dir = tmp.path().join("opt/homebrew/Cellar/dotler/1.0.0");
-        fs::create_dir_all(keg_dir.join("bin")).unwrap();
-        let brew_exe = keg_dir.join("bin/dotler");
-        fs::write(&brew_exe, b"bin").unwrap();
-
-        fs::write(
-            keg_dir.join("INSTALL_RECEIPT.json"),
-            r#"{"source":{"tap":"msisdev/tap"}}"#,
-        )
-        .unwrap();
-        let method_tap = detect_install_method(&brew_exe, &os);
-        assert_eq!(method_tap, InstallMethod::HomebrewTap);
-        assert_eq!(
-            method_tap.upgrade_command_for(false),
-            Some("brew upgrade msisdev/tap/dotler")
-        );
-        assert_eq!(
-            method_tap.upgrade_command_for(true),
-            Some(
-                "brew uninstall msisdev/tap/dotler && brew untap msisdev/tap && brew install dotler"
-            )
-        );
-
-        fs::write(
-            keg_dir.join("INSTALL_RECEIPT.json"),
-            r#"{"source":{"tap":"homebrew/core"}}"#,
-        )
-        .unwrap();
-        let method_core = detect_install_method(&brew_exe, &os);
-        assert_eq!(method_core, InstallMethod::HomebrewCore);
-        assert_eq!(
-            method_core.upgrade_command_for(true),
-            Some("brew upgrade dotler")
-        );
-
-        assert_eq!(
-            detect_install_method(
-                Path::new("C:\\Users\\alice\\scoop\\apps\\dotler\\current\\dotler.exe"),
-                &os
-            ),
-            InstallMethod::Scoop
-        );
-        assert_eq!(
-            detect_install_method(
-                Path::new(
-                    "C:\\Users\\alice\\AppData\\Local\\Microsoft\\WinGet\\Packages\\msisdev.dotler\\dotler.exe"
-                ),
-                &os
-            ),
-            InstallMethod::Winget
-        );
-        assert_eq!(
-            detect_install_method(Path::new("/nix/store/abc123-dotler-0.2.0/bin/dotler"), &os),
-            InstallMethod::Nix
-        );
-        assert_eq!(
-            detect_install_method(Path::new("/home/alice/.cargo/bin/dotler"), &os),
-            InstallMethod::Cargo
-        );
-        assert_eq!(
-            detect_install_method(Path::new("/usr/bin/dotler"), &dummy_os("arch")),
-            InstallMethod::Pacman
-        );
-        assert_eq!(
-            detect_install_method(Path::new("/usr/bin/dotler"), &dummy_os("ubuntu")),
-            InstallMethod::Apt
-        );
-        assert_eq!(
-            detect_install_method(Path::new("/usr/bin/dotler"), &dummy_os("fedora")),
-            InstallMethod::Dnf
-        );
-        assert_eq!(
-            detect_install_method(Path::new("/usr/bin/dotler"), &dummy_os("alpine")),
-            InstallMethod::Apk
-        );
-        assert_eq!(
-            detect_install_method(Path::new("/home/alice/.local/bin/dotler"), &os),
-            InstallMethod::Standalone
-        );
-    }
-
-    #[test]
-    fn test_detect_release_target_matrix() {
-        let linux_musl = detect_release_target("linux", "x86_64", None).unwrap();
-        assert_eq!(linux_musl.triple, "x86_64-unknown-linux-musl");
-        assert_eq!(
-            linux_musl.archive_name,
-            "dotler-x86_64-unknown-linux-musl.tar.gz"
-        );
-        assert_eq!(
-            detect_release_target("linux", "aarch64", Some("gnu"))
-                .unwrap()
-                .triple,
-            "aarch64-unknown-linux-gnu"
-        );
-        assert_eq!(
-            detect_release_target("macos", "aarch64", None)
-                .unwrap()
-                .triple,
-            "aarch64-apple-darwin"
-        );
-        let win = detect_release_target("windows", "x86_64", None).unwrap();
-        assert_eq!(
-            (win.triple, win.archive_ext),
-            ("x86_64-pc-windows-msvc", "zip")
-        );
-        assert!(detect_release_target("linux", "x86_64", Some("invalid")).is_err());
-        assert!(detect_release_target("freebsd", "x86_64", None).is_err());
-    }
 }

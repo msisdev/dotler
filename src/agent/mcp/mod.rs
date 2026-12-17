@@ -2,6 +2,7 @@
 //!
 //! Provides a stateless, idle-zero-lock stdio server exposing 8 dotfile management tools.
 
+mod schema;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -16,7 +17,7 @@ use crate::config::LockError;
 use crate::config::local::expand_tilde;
 use crate::config::state::{DOTLER_LOCK_PATH, get_lock};
 
-pub use tools::list_tools;
+pub use schema::list_tools;
 
 /// JSON-RPC 2.0 incoming request frame.
 #[derive(Debug, Clone, Deserialize)]
@@ -37,6 +38,30 @@ pub struct McpResponse {
     pub result: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<McpErrorObject>,
+}
+
+impl McpResponse {
+    fn ok(id: Value, result: Value) -> Self {
+        Self {
+            jsonrpc: "2.0".to_string(),
+            id,
+            result: Some(result),
+            error: None,
+        }
+    }
+
+    fn err(id: Value, code: i64, message: String, data: Option<Value>) -> Self {
+        Self {
+            jsonrpc: "2.0".to_string(),
+            id,
+            result: None,
+            error: Some(McpErrorObject {
+                code,
+                message,
+                data,
+            }),
+        }
+    }
 }
 
 /// JSON-RPC 2.0 error object.
@@ -101,113 +126,78 @@ pub(super) fn handle_raw_line(line: &str) -> Option<McpResponse> {
     let req: McpRequest = match serde_json::from_str(line) {
         Ok(r) => r,
         Err(e) => {
-            return Some(McpResponse {
-                jsonrpc: "2.0".to_string(),
-                id: Value::Null,
-                result: None,
-                error: Some(McpErrorObject {
-                    code: -32700,
-                    message: format!("Parse error: {}", e),
-                    data: None,
-                }),
-            });
+            return Some(McpResponse::err(
+                Value::Null,
+                -32700,
+                format!("Parse error: {e}"),
+                None,
+            ));
         }
     };
 
     if req.jsonrpc != "2.0" {
-        return Some(McpResponse {
-            jsonrpc: "2.0".to_string(),
-            id: req.id.unwrap_or(Value::Null),
-            result: None,
-            error: Some(McpErrorObject {
-                code: -32600,
-                message: format!(
-                    "Invalid Request: unsupported jsonrpc version '{}'",
-                    req.jsonrpc
-                ),
-                data: None,
-            }),
-        });
+        return Some(McpResponse::err(
+            req.id.unwrap_or(Value::Null),
+            -32600,
+            format!(
+                "Invalid Request: unsupported jsonrpc version '{}'",
+                req.jsonrpc
+            ),
+            None,
+        ));
     }
 
     // Per JSON-RPC 2.0 specification, notifications omit `id` and MUST NOT receive a response.
     let id = req.id?;
 
     match req.method.as_str() {
-        "initialize" => Some(McpResponse {
-            jsonrpc: "2.0".to_string(),
+        "initialize" => Some(McpResponse::ok(
             id,
-            result: Some(json!({
+            json!({
                 "protocolVersion": "2024-11-05",
-                "capabilities": {
-                    "tools": {}
-                },
+                "capabilities": { "tools": {} },
                 "serverInfo": {
                     "name": "dotler",
                     "version": env!("CARGO_PKG_VERSION")
                 }
-            })),
-            error: None,
-        }),
-
-        "tools/list" => Some(McpResponse {
-            jsonrpc: "2.0".to_string(),
-            id,
-            result: Some(json!({
-                "tools": list_tools()
-            })),
-            error: None,
-        }),
-
+            }),
+        )),
+        "tools/list" => Some(McpResponse::ok(id, json!({ "tools": list_tools() }))),
         "tools/call" => {
             let params = req.params.unwrap_or(Value::Null);
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-
             Some(execute_tool_with_lock(id, tool_name, arguments))
         }
-
-        unknown => Some(McpResponse {
-            jsonrpc: "2.0".to_string(),
+        unknown => Some(McpResponse::err(
             id,
-            result: None,
-            error: Some(McpErrorObject {
-                code: -32601,
-                message: format!("Method not found: {}", unknown),
-                data: None,
-            }),
-        }),
+            -32601,
+            format!("Method not found: {unknown}"),
+            None,
+        )),
     }
 }
 
 pub(super) fn map_lock_error(id: Value, err: &LockError) -> McpResponse {
     match err {
-        LockError::Timeout { .. } => McpResponse {
-            jsonrpc: "2.0".to_string(),
+        LockError::Timeout { .. } => McpResponse::err(
             id,
-            result: None,
-            error: Some(McpErrorObject {
-                code: -32000,
-                message: "Failed to acquire dotler.lock: lock contention timeout".to_string(),
-                data: Some(json!({
-                    "error_code": "LOCK_TIMEOUT",
-                    "hint": "Another dotler process holds ~/.config/dotler/dotler.lock. Wait for it to complete or terminate stale processes."
-                })),
-            }),
-        },
-        LockError::Io(io_err) => McpResponse {
-            jsonrpc: "2.0".to_string(),
+            -32000,
+            "Failed to acquire dotler.lock: lock contention timeout".to_string(),
+            Some(json!({
+                "error_code": "LOCK_TIMEOUT",
+                "hint": "Another dotler process holds ~/.config/dotler/dotler.lock. Wait for it to complete or terminate stale processes."
+            })),
+        ),
+        LockError::Io(io_err) => McpResponse::err(
             id,
-            result: None,
-            error: Some(McpErrorObject {
-                code: -32000,
-                message: format!("Failed to acquire dotler.lock: I/O error: {io_err}"),
-                data: Some(json!({
-                    "error_code": "IO_ERROR",
-                    "hint": "Check filesystem permissions for ~/.config/dotler/dotler.lock and ensure the directory is writable."
-                })),
-            }),
-        },
+            -32000,
+            format!("Failed to acquire dotler.lock: I/O error: {io_err}"),
+            Some(json!({
+                "error_code": "IO_ERROR",
+                "hint": "Check filesystem permissions for ~/.config/dotler/dotler.lock and ensure the directory is writable."
+            })),
+        ),
     }
 }
 
@@ -226,23 +216,16 @@ fn execute_tool_with_lock(id: Value, name: &str, args: Value) -> McpResponse {
 
     // Guard drops here upon function return: Lock released cleanly, No-Unlink preserved
     match tool_res {
-        Ok(result) => McpResponse {
-            jsonrpc: "2.0".to_string(),
+        Ok(result) => McpResponse::ok(id, serde_json::to_value(result).unwrap_or(json!({}))),
+        Err(err_msg) => McpResponse::ok(
             id,
-            result: Some(serde_json::to_value(result).unwrap_or(json!({}))),
-            error: None,
-        },
-        Err(err_msg) => McpResponse {
-            jsonrpc: "2.0".to_string(),
-            id,
-            result: Some(json!({
+            json!({
                 "content": [{
                     "type": "text",
                     "text": err_msg
                 }],
                 "isError": true
-            })),
-            error: None,
-        },
+            }),
+        ),
     }
 }

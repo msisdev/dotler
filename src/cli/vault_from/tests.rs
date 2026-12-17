@@ -1,9 +1,10 @@
 use super::*;
 use crate::cli::args::{Command, VaultCommand, VaultFromSourceArgs};
 use crate::cli::vault::handle_vault;
+use crate::config::state::write_file_safe;
 use crate::crypto::ExposeSecret;
 use crate::crypto::keyring::MockKeyringGuard;
-use crate::crypto::vault::init_vault;
+use crate::crypto::vault::{EncryptedFile, FullEncryptedFile, init_vault};
 use std::fs;
 
 fn mock_guard<'a>() -> MockKeyringGuard<'a> {

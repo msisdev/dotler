@@ -1,8 +1,11 @@
 use super::*;
-use crate::cli::args::{Command, VaultLsArgs, VaultRecoverArgs};
+use crate::cli::args::{Command, VaultInitArgs, VaultLsArgs, VaultRecoverArgs};
+use crate::config::repo::{RepoConfig, VaultConfig};
 use crate::config::state::write_file_safe;
 use crate::crypto::ExposeSecret;
-use crate::crypto::keyring::MockKeyringGuard;
+use crate::crypto::keyring::{MockKeyringGuard, PASSPHRASE_ENV_VAR};
+use crate::crypto::vault::{VaultSlot, init_vault};
+use crate::tui::confirm::ConfirmPrompt;
 use std::fs;
 use std::path::Path;
 

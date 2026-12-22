@@ -1,0 +1,93 @@
+---
+title: dotler
+description: A dotfile manager with selective encryption, Git sharing, and built-in AI/MCP tooling.
+template: splash
+hero:
+  layout: centered
+  announcement:
+    text: Experimental / Pre-Release — v0.10.0
+    link: https://github.com/msisdev/dotler/releases
+  title: Manage dotfiles without symlinks
+  tagline: Collect scattered configuration files into one Git repository, encrypt sensitive files selectively, and share them across machines.
+  actions:
+    - text: Get Started
+      link: /dotler/getting-started/quick-start/
+      variant: primary
+    - text: Installation
+      link: /dotler/getting-started/installation/
+      variant: secondary
+---
+
+import { Card, CardGrid, Tabs, TabItem } from '@astrojs/starlight/components';
+
+:::caution[Experimental / Pre-Release]
+`dotler` is under active development and has not reached a stable `1.0` release yet. Commands, configuration formats, and behavior may change without notice.
+:::
+
+## Install
+
+<Tabs>
+  <TabItem label="Linux / macOS">
+    ```sh
+    curl -fsSL https://msisdev.github.io/dotler/install.sh | sh
+    ```
+  </TabItem>
+  <TabItem label="Windows (PowerShell)">
+    ```powershell
+    irm https://msisdev.github.io/dotler/install.ps1 | iex
+    ```
+  </TabItem>
+  <TabItem label="Cargo">
+    ```sh
+    cargo install dotler
+    ```
+  </TabItem>
+</Tabs>
+
+## What it does
+
+<CardGrid>
+  <Card title="Declarative Configuration" icon="setting">
+    Declare target paths and `.gitignore`-style rules in a single `dotler.toml`. Run `dotler import` to collect files and `dotler export` to deploy them without symlinks.
+  </Card>
+  <Card title="Selective Encryption" icon="approve-check">
+    Encrypt sensitive files alongside plaintext dotfiles in the same repository. Choose content encryption (`enc`) or full path-and-content encryption (`enc=full`).
+  </Card>
+  <Card title="Git Sharing" icon="github">
+    Inspect, clone, or install dotfile groups from remote Git repositories with `dotler git`, even on machines without a `git` binary installed.
+  </Card>
+  <Card title="AI & MCP Ready" icon="laptop">
+    Includes a one-shot environment briefing (`dotler ai`), structured JSON output (`--json`), dry-run mode (`--dry-run`), and a built-in MCP server (`dotler mcp`).
+  </Card>
+</CardGrid>
+
+## A quick look at `dotler.toml`
+
+```toml title="dotler.toml"
+vault_id = "26ef..."
+password_slot = "L0OX..."
+recovery_slot = "1UKW..."
+
+[ghostty]
+os-nux = "~/.config/ghostty"
+os-mac = "~/.config/ghostty"
+os-win = "~/.config/ghostty"
+files = """
+*
+!*.log
+"""
+
+[gh]
+os-nux = "~/.config/gh"
+os-mac = "~/.config/gh"
+os-win = "~/AppData/Roaming/GitHub CLI"
+files = """
+config.yml tpl
+hosts.yml enc
+tokens/* enc=full
+"""
+```
+
+<div class="landing-note">
+  <em>This project was generated with AI.</em>
+</div>

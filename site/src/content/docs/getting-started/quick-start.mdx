@@ -1,0 +1,104 @@
+---
+title: Quick Start
+description: Set up a dotler repository and run your first sync.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+<Steps>
+
+1. **Initialize a repository**
+
+   Create a directory under your home directory and run `dotler init`:
+
+   ```sh
+   mkdir ~/dotfiles && cd ~/dotfiles
+   dotler init
+   ```
+
+   `dotler init` creates `dotler.toml` (without overwriting an existing one) and registers the repository and default device profile in `~/.config/dotler/config.toml`.
+
+2. **Configure `dotler.toml`**
+
+   Add the groups and file rules you want to track:
+
+   ```toml title="dotler.toml"
+   [shell]
+   os-nux = "~"
+   os-mac = "~"
+   files = """
+   .zshrc
+   .gitconfig tpl
+   .netrc enc
+   """
+   ```
+
+   Group paths start with `~` / `~/...` (home directory) or `.` / `./...` (current working directory, useful for project-local `.env` files):
+
+   ```toml title="dotler.toml"
+   [secrets]
+   os-nux = "."
+   os-mac = "."
+   os-win = "."
+   files = """
+   .env enc
+   """
+   ```
+
+   If any rule uses `enc` (`enc=cont`) or `enc=full`, initialize a vault once before importing:
+
+   ```sh
+   dotler vault init
+   ```
+
+   Basic selection syntax (see [Selection Rules & Templates](/dotler/guides/selection-and-templates/) for full details):
+
+   - `<pattern>`: Plaintext file or directory.
+   - `<pattern> enc` (or `enc=cont`): Content-encrypted (`<rel_path>.dotler.enc`).
+   - `<pattern> enc=full`: Path + content encrypted (`<group>/<32-hex>.dotler.fenc`).
+   - `<pattern> tpl`: UTF-8 text with reversible `{{ $HOME }}` substitution.
+   - `!<pattern>`: Exclude matching files (later lines override earlier ones).
+
+3. **Validate and check status**
+
+   Verify `dotler.toml` syntax, path rules, and group collisions, then inspect sync status:
+
+   ```sh
+   dotler check
+   dotler status
+   ```
+
+4. **Import and export**
+
+   Copy matching dotfiles from your system into the repository:
+
+   ```sh
+   dotler import
+   ```
+
+   Deploy repository files back to your system (for example, on another machine):
+
+   ```sh
+   dotler export
+   ```
+
+   Mutating commands show a change preview and ask for `yes` before writing. Pass `--dry-run` to simulate without writing, `-a` (`--all`) to list every file in the preview, or `-y` (`--yes`) to skip the prompt.
+
+5. **Reconcile rules and clean up orphans (`tidy`)**
+
+   After changing `enc` / `enc=full` / `tpl` attributes, reorganizing `[<group>.<sub...>]` sub-groups, or removing files from `dotler.toml`, run:
+
+   ```sh
+   # Convert repository formats and untrack orphans (keeps OS files intact)
+   dotler tidy
+
+   # Also delete orphaned files from the OS filesystem
+   dotler tidy --purge
+   ```
+
+</Steps>
+
+Next steps:
+- [Configuration](/dotler/guides/configuration/)
+- [Syncing, Status & Tidy](/dotler/guides/sync-and-tidy/)
+- [File Encryption](/dotler/vault/encryption/)

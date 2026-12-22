@@ -1,0 +1,82 @@
+---
+title: Overview
+description: What dotler is and how it manages dotfiles.
+---
+
+:::caution[Experimental / Pre-Release]
+`dotler` is under active development and has not been officially released yet. Commands, configuration formats, and behavior may change without notice.
+:::
+
+**dotler** is a dotfile manager.
+
+A dotfile manager collects configuration files (`dotfiles`) scattered across your file system into a single Git repository so you can version, share, and deploy them across your machines.
+
+## Core ideas
+
+### Configuration & sync
+
+```toml title="dotler.toml"
+[ghostty]
+os-nux = "~/.config/ghostty"
+os-mac = "~/.config/ghostty"
+os-win = "~/.config/ghostty"
+files = """
+*
+!*.log
+"""
+```
+
+- Select dotfiles in `./dotler.toml` using device/OS target paths and `.gitignore`-style rules.
+- `dotler import` copies dotfiles from your system into the dotler repository.
+- `dotler export` copies dotfiles from the repository back to your system as regular files (no symlinks).
+- `dotler status` and `dotler tidy` track file hashes in a local SQLite ledger (`~/.config/dotler/state.db`) to catch conflicts and clean up orphans.
+
+See [Configuration](/dotler/guides/configuration/) and [Syncing, Status & Tidy](/dotler/guides/sync-and-tidy/).
+
+### Selective encryption & templates
+
+```toml title="dotler.toml"
+vault_id = "26ef..."
+password_slot = "L0OX..."
+recovery_slot = "1UKW..."
+
+[gh]
+os-nux = "~/.config/gh"
+os-mac = "~/.config/gh"
+os-win = "~/AppData/Roaming/GitHub CLI"
+files = """
+config.yml tpl
+hosts.yml enc
+tokens/* enc=full
+"""
+```
+
+- Protect sensitive files with a passphrase and a 12-word recovery mnemonic (`XChaCha20-Poly1305` + `Argon2id`).
+- Mark rules with `enc` (content encryption, `.dotler.enc`) or `enc=full` (path + content encryption, `.dotler.fenc`).
+- Mark UTF-8 text files with `tpl` for reversible `{{ $HOME }}` home-path substitution across machines.
+- `dotler import` and `dotler export` encrypt and decrypt matching files automatically.
+
+See [File Encryption](/dotler/vault/encryption/).
+
+### Git sharing
+
+- Publish your dotler repository to Git (GitHub, GitLab, Codeberg, SourceHut, Bitbucket, or any HTTPS URL).
+- `dotler git ls` inspects remote `dotler.toml` files at any directory depth.
+- `dotler git clone` copies remote dotfiles into your local dotler management.
+- `dotler git install` deploys remote dotfiles directly to your OS paths with automatic backups (`dotler git uninstall` restores them).
+- Works without a `git` CLI binary installed.
+
+See [Git & Remote Sharing](/dotler/guides/git-sharing/).
+
+### AI & MCP tooling
+
+- `dotler ai` prints a one-shot briefing of your environment, active OS keys, and `dotler.toml` syntax.
+- `dotler init` embeds a short AI hint comment in `dotler.toml`.
+- Every command supports `--json` and `--dry-run` with predictable exit codes (`0`–`4`).
+- `dotler mcp` runs a built-in `stdio` Model Context Protocol server without exposing vault secrets.
+
+See [AI Agent Workflow](/dotler/ai/overview/) and [MCP Server](/dotler/ai/mcp-server/).
+
+---
+
+*This project was generated with AI.*

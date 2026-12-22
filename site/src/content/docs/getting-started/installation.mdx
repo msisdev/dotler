@@ -1,0 +1,100 @@
+---
+title: Installation
+description: Install and update dotler on Linux, macOS, Windows, or BSD.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+## Quick install
+
+The installer script detects your OS and CPU architecture, downloads the matching release archive from GitHub Releases, verifies its `SHA-256` checksum, and installs `dotler` to `~/.local/bin`.
+
+<Tabs>
+  <TabItem label="Linux / macOS">
+    ```sh
+    curl -fsSL https://msisdev.github.io/dotler/install.sh | sh
+    ```
+  </TabItem>
+  <TabItem label="Windows (PowerShell)">
+    ```powershell
+    irm https://msisdev.github.io/dotler/install.ps1 | iex
+    ```
+  </TabItem>
+</Tabs>
+
+Optional environment variables for `install.sh` / `install.ps1`:
+
+- `DOTLER_INSTALL_DIR`: Custom installation directory (default: `~/.local/bin` on Unix, `$HOME\.local\bin` on Windows)
+- `DOTLER_VERSION`: Specific release tag, e.g. `v0.10.0` (default: `latest`)
+- `DOTLER_LIBC`: Linux C library variant, `musl` (default, static) or `gnu`
+- `DOTLER_REPO`: GitHub `owner/name` override (default: `msisdev/dotler`)
+- `DOTLER_RELEASE_BASE_URL`: Custom release mirror base URL override
+
+## Install with Cargo
+
+Requires Rust `1.89+` and `git`:
+
+```sh
+# Install from crates.io
+cargo install dotler
+
+# Or build latest main branch from GitHub
+cargo install --git https://github.com/msisdev/dotler --locked
+```
+
+Check the installed version:
+
+```sh
+dotler --version
+```
+
+## Updating dotler
+
+`dotler` has a built-in updater:
+
+```sh
+# Check for newer releases without modifying the binary
+dotler update --check
+
+# Update a standalone binary to the latest release
+dotler update
+
+# Update non-interactively or pin a specific release tag
+dotler update -y --version v0.10.0
+```
+
+- **Standalone installs (`~/.local/bin/dotler`)**: Downloads the release archive, checks its `SHA-256` hash, and replaces the binary atomically.
+- **Cargo or package manager installs**: Prints the corresponding upgrade command instead of overwriting the binary. Pass `--force` to replace it directly.
+
+## Prebuilt release binaries
+
+Download the archive for your platform from [GitHub Releases](https://github.com/msisdev/dotler/releases):
+
+| OS | Architecture | C Library / Linkage | Release Archive |
+| :--- | :--- | :--- | :--- |
+| **Linux** | `x86_64` | `musl` (static) | `dotler-x86_64-unknown-linux-musl.tar.gz` |
+| **Linux** | `x86_64` | `glibc 2.39+` (dynamic) | `dotler-x86_64-unknown-linux-gnu.tar.gz` |
+| **Linux** | `aarch64` (`ARM64`) | `musl` (static) | `dotler-aarch64-unknown-linux-musl.tar.gz` |
+| **Linux** | `aarch64` (`ARM64`) | `glibc 2.39+` (dynamic) | `dotler-aarch64-unknown-linux-gnu.tar.gz` |
+| **macOS** | `aarch64` (Apple Silicon) | System | `dotler-aarch64-apple-darwin.tar.gz` |
+| **macOS** | `x86_64` (Intel Mac) | System | `dotler-x86_64-apple-darwin.tar.gz` |
+| **Windows** | `x86_64` | MSVC | `dotler-x86_64-pc-windows-msvc.zip` |
+| **Windows** | `aarch64` (`ARM64`) | MSVC | `dotler-aarch64-pc-windows-msvc.zip` |
+
+:::note[BSD (`FreeBSD`, `OpenBSD`, `NetBSD`)]
+Install from source with `cargo install dotler`.
+:::
+
+### Linux: `musl` vs. `glibc`
+
+- **`-linux-musl` (default)**: Statically linked with no host `glibc` dependency. Use this on Alpine Linux, older distros (`Ubuntu 22.04`, `Debian 12`, `RHEL 9`), or if you hit a `GLIBC_2.39 not found` error.
+- **`-linux-gnu`**: Dynamically linked against `glibc 2.39+` (built on Ubuntu 24.04). Works on recent `glibc` distros (`Ubuntu 24.04+`, `Arch Linux`, `Fedora 40+`, `Debian Trixie/Sid`).
+
+## Local files (`~/.config/dotler/`)
+
+`dotler` stores machine-local state under `~/.config/dotler/`. Each file is created only when a write operation needs it:
+
+- `config.toml`: Registered repository paths, `default_devices`, `default_repo`, and `use_keyring` (created on `dotler init` or `dotler git clone`). See [Configuration](/dotler/guides/configuration/#machine-local-configuration-configdotlerconfigtoml).
+- `state.db`: SQLite (`WAL`) database tracking synced files (`import` / `export` / `tidy`) and remote installations (`git install`).
+- `backups/`: Snapshots of existing OS files saved before `dotler git install` overwrites them.
+- `dotler.lock`: Process lock file used to serialize concurrent CLI and MCP operations.

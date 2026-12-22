@@ -1,0 +1,31 @@
+---
+title: Migrating from Symlink
+description: Why dotler copies files instead of symlinking, and how to migrate from symlink-based managers.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+## Why dotler does not use symlinks
+
+- **Broken links on atomic save**: Many editors and tools save files by writing a temporary file and renaming it, which replaces your symlink with a regular file.
+- **Runtime clutter in Git**: Symlinking a whole config directory pulls cache, lock, and log files straight into your Git repository.
+- **Encryption and templates**: A symlink points directly to a plaintext file on disk, so encrypted `.dotler.enc` / `.dotler.fenc` archives and `{{ $HOME }}` templates cannot live in the repository without an extra step.
+- **Windows permissions**: Creating symlinks on Windows requires Administrator privileges or Developer Mode.
+
+## How to migrate
+
+You do not need to delete your existing symlinks before switching to `dotler`:
+
+<Steps>
+
+1. Add your dotfile paths and selection rules to `dotler.toml`.
+
+2. Run `dotler import`.
+
+   `dotler` follows OS symlinks whose targets stay inside the group boundary (`~` for home groups, `.` for current-directory groups) and stores their contents as regular files in the repository. Symlinks inside the repository itself, or symlinks escaping the boundary, are rejected.
+
+3. Run `dotler export`.
+
+   `dotler` atomically replaces the old symlinks on your system with regular files.
+
+</Steps>

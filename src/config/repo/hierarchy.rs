@@ -46,6 +46,15 @@ pub fn path_to_slash_string(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// Joins a forward-slash-separated relative path onto `base` using native OS separators.
+pub fn join_posix_rel(base: &Path, rel: &str) -> PathBuf {
+    let mut out = base.to_path_buf();
+    for seg in rel.split('/').filter(|s| !s.is_empty() && *s != ".") {
+        out.push(seg);
+    }
+    out
+}
+
 /// Returns `true` if `rel_path` (relative to an ancestor group) falls inside any delegated child sub-group directory.
 pub fn is_delegated_to_subgroup(rel_path: &str, descendant_subpaths: &[String]) -> bool {
     let normalized = rel_path.replace('\\', "/");

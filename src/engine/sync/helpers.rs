@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::config::repo::join_posix_rel;
 use crate::config::state::DotlerLockGuard;
 use crate::core::context::{CoreContext, ResolvedRepoContext};
 use crate::core::vault_loader::{
@@ -19,7 +20,7 @@ pub(crate) fn expand_home_group_path(base_str: &str, home: &Path) -> PathBuf {
     if rel.is_empty() {
         home.to_path_buf()
     } else {
-        home.join(rel)
+        join_posix_rel(home, rel)
     }
 }
 
@@ -35,7 +36,7 @@ pub(crate) fn expand_cwd_group_path(base_str: &str, cwd: &Path) -> PathBuf {
     if rel.is_empty() || rel == "." {
         cwd.to_path_buf()
     } else {
-        cwd.join(rel)
+        join_posix_rel(cwd, rel)
     }
 }
 

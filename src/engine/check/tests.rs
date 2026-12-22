@@ -17,11 +17,13 @@ fn run_check_detects_cross_group_collision_and_enc_mismatch() {
     let collision_toml = r#"[g1]
 os-nux = "~"
 os-mac = "~"
+os-win = "~"
 files = ".bashrc"
 
 [g2]
 os-nux = "~"
 os-mac = "~"
+os-win = "~"
 files = ".bashrc"
 "#;
     fs::write(repo_dir.join("dotler.toml"), collision_toml).unwrap();
@@ -53,7 +55,8 @@ files = ".bashrc"
     let err = run_check(&ctx, None, &lock).unwrap_err();
     assert_eq!(err.error_code(), "CONFIG_ERROR");
 
-    let mismatch_toml = "[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \".bashrc\"\n";
+    let mismatch_toml =
+        "[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \".bashrc\"\n";
     fs::write(repo_dir.join("dotler.toml"), mismatch_toml).unwrap();
     fs::write(repo_dir.join("g1/.bashrc.dotler.enc"), b"cipher").unwrap();
 
@@ -75,7 +78,7 @@ files = ".bashrc"
     fs::write(
         repo_dir.join("dotler.toml"),
         format!(
-            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \".secret enc\"\n",
+            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \".secret enc\"\n",
             vcfg_a.vault_id, vcfg_a.password_slot, vcfg_a.recovery_slot
         ),
     )
@@ -91,7 +94,7 @@ files = ".bashrc"
     fs::write(
         repo_dir.join("dotler.toml"),
         format!(
-            "vault_id = \"\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \".secret enc\"\n",
+            "vault_id = \"\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \".secret enc\"\n",
             vcfg_a.password_slot, vcfg_a.recovery_slot
         ),
     )

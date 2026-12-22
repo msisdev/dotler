@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::local::{WalkDir, resolve_home_for_config_path};
 use crate::config::repo::{
-    OsInfo, RepoConfig, group_repo_dir, is_delegated_to_subgroup, is_symlink,
+    OsInfo, RepoConfig, group_repo_dir, is_delegated_to_subgroup, is_symlink, join_posix_rel,
     parse_selection_rules, path_to_slash_string, render_home_template,
     validate_os_dir_path_with_home, validate_os_target_path_with_home,
 };
@@ -165,7 +165,7 @@ fn record_planned_entry(
     planned: &mut Vec<PlannedInstallFile>,
     preview_entries: &mut Vec<PlanPreviewEntry>,
 ) -> Result<(), EngineError> {
-    let target_file_path = target_base.join(&decoded.clean_rel);
+    let target_file_path = join_posix_rel(target_base, &decoded.clean_rel);
     validate_os_target_path_with_home(&target_file_path, boundary_dir, ctx.home)?;
 
     let is_template = decoded.mode.is_some_and(|m| m.is_template());

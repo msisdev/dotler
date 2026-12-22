@@ -29,6 +29,8 @@ pub(super) fn collect_os_candidates(
         .as_ref()
         .map(|h| h.join(".config").join("dotler"))
         .unwrap_or_else(|| expand_tilde("~/.config/dotler"));
+    let canon_dotler_config_dir = resolve_with_existing_ancestors(&dotler_config_dir);
+    let canon_repo_dir = resolve_with_existing_ancestors(&ctx.engine.repo_dir);
     let manifest_path = ctx.engine.repo_dir.join("dotler.toml");
     let canon_manifest = resolve_with_existing_ancestors(&manifest_path);
     let group_storage_dirs: Vec<(PathBuf, PathBuf)> = if ctx.in_project_repo {
@@ -47,15 +49,18 @@ pub(super) fn collect_os_candidates(
     };
 
     let is_repo_internal = |p: &Path| -> bool {
+        let rp = resolve_with_existing_ancestors(p);
         if ctx.in_project_repo {
-            let rp = resolve_with_existing_ancestors(p);
             p == manifest_path
                 || rp == canon_manifest
                 || group_storage_dirs
                     .iter()
                     .any(|(gp, gc)| p == gp || p.starts_with(gp) || rp == *gc || rp.starts_with(gc))
         } else {
-            p == ctx.engine.repo_dir || p.starts_with(&ctx.engine.repo_dir)
+            p == ctx.engine.repo_dir
+                || p.starts_with(&ctx.engine.repo_dir)
+                || rp == canon_repo_dir
+                || rp.starts_with(&canon_repo_dir)
         }
     };
 
@@ -65,8 +70,11 @@ pub(super) fn collect_os_candidates(
                 return true;
             }
             let p = e.path();
+            let rp = resolve_with_existing_ancestors(p);
             if p.starts_with(&dotler_config_dir)
                 || p == dotler_config_dir
+                || rp == canon_dotler_config_dir
+                || rp.starts_with(&canon_dotler_config_dir)
                 || is_repo_internal(p)
                 || e.file_name() == ".git"
             {

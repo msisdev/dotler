@@ -17,8 +17,37 @@ fn test_ureq_git_http_get_and_post_headers_do_not_deadlock() {
     let server = std::thread::spawn(move || {
         for _ in 0..2 {
             let (mut stream, _) = listener.accept().unwrap();
+            let mut req = Vec::new();
             let mut buf = [0u8; 1024];
-            let _ = stream.read(&mut buf);
+            let mut header_end = None;
+            while header_end.is_none() {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+                header_end = req.windows(4).position(|w| w == b"\r\n\r\n");
+            }
+            if let Some(end) = header_end {
+                let header_str = String::from_utf8_lossy(&req[..end]);
+                let content_len: usize = header_str
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                let body_start = end + 4;
+                while req.len() < body_start + content_len {
+                    let n = stream.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                }
+            }
             let response = concat!(
                 "HTTP/1.1 200 OK\r\n",
                 "Content-Type: application/x-git-upload-pack-advertisement\r\n",
@@ -31,6 +60,7 @@ fn test_ureq_git_http_get_and_post_headers_do_not_deadlock() {
             );
             stream.write_all(response.as_bytes()).unwrap();
             stream.flush().unwrap();
+            let _ = stream.shutdown(std::net::Shutdown::Write);
         }
     });
 

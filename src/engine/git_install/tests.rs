@@ -114,7 +114,10 @@ fn install_remote_decrypts_enc_and_enc_tpl_and_rejects_locked_vault() {
     assert_eq!(fs::read(home.join(".env")).unwrap(), b"API_KEY=xyz\n");
     assert_eq!(
         fs::read_to_string(home.join(".path_env")).unwrap(),
-        format!("HOME_DIR={}/bin\n", home.display())
+        format!(
+            "HOME_DIR={}/bin\n",
+            home.to_string_lossy().replace('\\', "/")
+        )
     );
 }
 

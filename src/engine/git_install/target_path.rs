@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::repo::{
     OsInfo, RepoConfig, group_matches_filter, group_repo_rel_path, is_cwd_group_path,
-    is_home_group_path, validate_path_security,
+    is_home_group_path, join_posix_rel, validate_path_security,
 };
 use crate::engine::EngineError;
 
@@ -119,7 +119,7 @@ fn expand_with_home(raw: &str, home: &Path, fallback: &Path) -> PathBuf {
         if rel.is_empty() {
             home.to_path_buf()
         } else {
-            home.join(rel)
+            join_posix_rel(home, rel)
         }
     } else {
         fallback.to_path_buf()
@@ -135,6 +135,6 @@ fn expand_with_cwd(raw: &str, cwd: &Path) -> PathBuf {
     if rel.is_empty() || rel == "." {
         cwd.to_path_buf()
     } else {
-        cwd.join(rel)
+        join_posix_rel(cwd, rel)
     }
 }

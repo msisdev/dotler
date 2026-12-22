@@ -16,9 +16,10 @@ fn export_dry_run_and_conflict_guard_behave_deterministically() {
     fs::create_dir_all(repo_dir.join("shell")).unwrap();
     fs::write(repo_dir.join("shell/.bashrc"), b"repo v1\n").unwrap();
 
-    let repo_cfg =
-        RepoConfig::parse("[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \".bashrc\"\n")
-            .unwrap();
+    let repo_cfg = RepoConfig::parse(
+        "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \".bashrc\"\n",
+    )
+    .unwrap();
     let state_db = StateDb::open(&tmp.path().join("state.db")).unwrap();
     let lock = DotlerLock::new(tmp.path().join("dotler.lock"))
         .acquire(Duration::from_millis(500), Duration::from_millis(10))

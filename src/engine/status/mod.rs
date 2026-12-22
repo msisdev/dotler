@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::path_security::resolve_with_existing_ancestors;
 use crate::config::repo::{
     GroupConfig, group_matches_filter, group_repo_dir, is_cwd_group_path, is_delegated_to_subgroup,
-    parse_selection_rules, path_to_slash_string, validate_repo_target_disjointness,
+    join_posix_rel, parse_selection_rules, path_to_slash_string, validate_repo_target_disjointness,
 };
 use crate::config::state::DotlerLockGuard;
 use crate::core::context::CoreContext;
@@ -204,14 +204,16 @@ fn plan_group(
         {
             continue;
         }
-        let target_os_path = target_base_path.join(&rel_path);
+        let target_os_path = join_posix_rel(&target_base_path, &rel_path);
         if in_project_repo {
             validate_repo_target_disjointness(
                 &engine.repo_dir,
                 engine.repo_config.groups.keys().map(String::as_str),
                 &target_os_path,
             )?;
-        } else if target_os_path.starts_with(&engine.repo_dir) {
+        } else if target_os_path.starts_with(&engine.repo_dir)
+            || resolve_with_existing_ancestors(&target_os_path).starts_with(&canon_repo)
+        {
             continue;
         }
         let has_misplaced = misplaced_rels.contains(&rel_path);

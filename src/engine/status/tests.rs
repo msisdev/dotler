@@ -58,7 +58,7 @@ fn plan_is_read_only_and_idempotent() {
     fs::write(env.home_dir.join(".bashrc"), b"export A=1\n").unwrap();
     fs::write(env.repo_dir.join("shell/.bashrc"), b"export A=1\n").unwrap();
 
-    let toml = "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \".bashrc\"\n";
+    let toml = "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \".bashrc\"\n";
     let plans1 = env.run_plan(toml);
     let plans2 = env.run_plan(toml);
     assert_eq!(plans1, plans2);
@@ -82,7 +82,7 @@ fn plan_handles_directory_include_and_exclude_rules_without_wildcard_suffix() {
     fs::write(nvim_os.join("cache/sub/b.txt"), b"cached b\n").unwrap();
     fs::write(nvim_os.join("tmp_dir/c.txt"), b"temp c\n").unwrap();
 
-    let toml_exclude = "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nfiles = \"\"\"\n*\n!cache\n!tmp_dir/\n\"\"\"\n";
+    let toml_exclude = "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nos-win = \"~/.config/nvim\"\nfiles = \"\"\"\n*\n!cache\n!tmp_dir/\n\"\"\"\n";
     let plans1 = env.run_plan(toml_exclude);
     let rel1: Vec<&str> = plans1.iter().map(|p| p.relative_path.as_str()).collect();
     assert_eq!(
@@ -90,12 +90,12 @@ fn plan_handles_directory_include_and_exclude_rules_without_wildcard_suffix() {
         vec!["init.lua", "lua/core.lua", "lua/plugins/lsp.lua"]
     );
 
-    let toml_include_dir = "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nfiles = \"\"\"\nlua\n!lua/plugins\n\"\"\"\n";
+    let toml_include_dir = "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nos-win = \"~/.config/nvim\"\nfiles = \"\"\"\nlua\n!lua/plugins\n\"\"\"\n";
     let plans2 = env.run_plan(toml_include_dir);
     let rel2: Vec<&str> = plans2.iter().map(|p| p.relative_path.as_str()).collect();
     assert_eq!(rel2, vec!["lua/core.lua"]);
 
-    let toml_nested = "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nfiles = \"\"\"\n*\n!cache\ncache/keep.txt\n!cache/sub\n!tmp_dir/\n!lua\n\"\"\"\n";
+    let toml_nested = "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nos-win = \"~/.config/nvim\"\nfiles = \"\"\"\n*\n!cache\ncache/keep.txt\n!cache/sub\n!tmp_dir/\n!lua\n\"\"\"\n";
     let plans3 = env.run_plan(toml_nested);
     let rel3: Vec<(&str, FileSyncStatus)> = plans3
         .iter()
@@ -109,7 +109,7 @@ fn plan_handles_directory_include_and_exclude_rules_without_wildcard_suffix() {
         ]
     );
 
-    let toml_nonexistent = "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nfiles = \"\"\"\nnonexistent_dir\n!nonexistent_dir/sub\n\"\"\"\n";
+    let toml_nonexistent = "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nos-win = \"~/.config/nvim\"\nfiles = \"\"\"\nnonexistent_dir\n!nonexistent_dir/sub\n\"\"\"\n";
     let plans4 = env.run_plan(toml_nonexistent);
     assert!(
         plans4.is_empty(),

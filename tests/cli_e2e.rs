@@ -108,6 +108,7 @@ files = "*"
     let clean_toml = r#"[shell]
 os-nux = "~"
 os-mac = "~"
+os-win = "~"
 files = """
 *
 """
@@ -360,6 +361,7 @@ fn test_e2e_encryption_mismatch_export_and_check_exit_code_1() {
     let toml_content = r#"[sec]
 os-nux = "~"
 os-mac = "~"
+os-win = "~"
 files = "sec.txt enc"
 "#;
     let mut manifest = fs::read_to_string(sandbox.repo_dir.join("dotler.toml")).unwrap();

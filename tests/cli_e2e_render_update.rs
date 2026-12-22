@@ -256,8 +256,13 @@ fn test_e2e_self_update_and_package_manager_delegation() {
 
     fs::write(release_root.join("latest-version"), "v9.9.9\n").unwrap();
 
+    let bin_name = if cfg!(windows) {
+        "dotler.exe"
+    } else {
+        "dotler"
+    };
     let new_binary_payload = b"#!/bin/sh\necho dotler 9.9.9\n";
-    fs::write(staging_dir.join("dotler"), new_binary_payload).unwrap();
+    fs::write(staging_dir.join(bin_name), new_binary_payload).unwrap();
 
     let target_info = dotler::cli::update::detect_release_target(
         std::env::consts::OS,
@@ -267,17 +272,31 @@ fn test_e2e_self_update_and_package_manager_delegation() {
     .unwrap();
 
     let archive_path = v9_dir.join(&target_info.archive_name);
-    let tar_status = Command::new("tar")
-        .args([
-            "-C",
-            &staging_dir.to_string_lossy(),
-            "-czf",
-            &archive_path.to_string_lossy(),
-            "dotler",
-        ])
-        .status()
-        .unwrap();
-    assert!(tar_status.success());
+    let archive_status = if target_info.archive_ext == "zip" {
+        Command::new("tar")
+            .args([
+                "-C",
+                &staging_dir.to_string_lossy(),
+                "-a",
+                "-cf",
+                &archive_path.to_string_lossy(),
+                bin_name,
+            ])
+            .status()
+            .unwrap()
+    } else {
+        Command::new("tar")
+            .args([
+                "-C",
+                &staging_dir.to_string_lossy(),
+                "-czf",
+                &archive_path.to_string_lossy(),
+                bin_name,
+            ])
+            .status()
+            .unwrap()
+    };
+    assert!(archive_status.success());
 
     let archive_bytes = fs::read(&archive_path).unwrap();
     let mut hasher = Sha256::new();
@@ -294,7 +313,14 @@ fn test_e2e_self_update_and_package_manager_delegation() {
     )
     .unwrap();
 
-    let release_base_url = format!("file://{}", release_root.display());
+    let release_base_url = if cfg!(windows) {
+        format!(
+            "file:///{}",
+            release_root.to_string_lossy().replace('\\', "/")
+        )
+    } else {
+        format!("file://{}", release_root.display())
+    };
 
     // 1. Package-manager path (Homebrew) delegates update without overwriting binary
     let brew_exe = sandbox
@@ -354,7 +380,7 @@ fn test_e2e_self_update_and_package_manager_delegation() {
     let _ = fs::remove_file(release_root.join("latest.json"));
 
     // 2. Standalone binary path updates in-place after SHA-256 verification
-    let standalone_exe = sandbox.home_dir.join(".local/bin/dotler");
+    let standalone_exe = sandbox.home_dir.join(".local/bin").join(bin_name);
     fs::create_dir_all(standalone_exe.parent().unwrap()).unwrap();
     fs::write(&standalone_exe, b"old-standalone-binary").unwrap();
 

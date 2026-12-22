@@ -290,6 +290,7 @@ fn test_e2e_multi_vault_keyring_isolation_shared_init_and_fallback() {
         |cwd: &std::path::Path, args: &[&str], env_pass: Option<&str>, stdin_data: Option<&str>| {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_dotler"));
             cmd.env("HOME", &home_dir)
+                .env("USERPROFILE", &home_dir)
                 .env("DOTLER_MOCK_KEYRING", "1")
                 .current_dir(cwd)
                 .args(args);

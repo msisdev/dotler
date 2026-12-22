@@ -160,6 +160,7 @@ fn test_full_encryption_enc_full_import_export_tidy_check_and_literal_warning() 
     let locked_out = locked_check
         .current_dir(&repo_dir)
         .env("HOME", &home_dir)
+        .env("USERPROFILE", &home_dir)
         .env_remove("DOTLER_PASSPHRASE")
         .args(["check", "--json"])
         .stdin(Stdio::null())

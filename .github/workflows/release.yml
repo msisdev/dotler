@@ -16,6 +16,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
       - name: Verify Git tag matches Cargo.toml version
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
@@ -26,14 +34,6 @@ jobs:
             echo "Error: Git tag (${GITHUB_REF_NAME}) does not match Cargo.toml version (${CARGO_VERSION})."
             exit 1
           fi
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -49,7 +49,9 @@ jobs:
 
   publish-crates-io:
     name: Publish to crates.io
-    needs: verify
+    needs:
+      - verify
+      - build-binaries
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -190,8 +192,13 @@ jobs:
 
           while IFS=$'\t' read -r HASH SUBJECT || [ -n "${HASH}" ]; do
             [ -z "${HASH}" ] && continue
+            case "${HASH}" in
+              6350b5f*|8a87a3d*)
+                continue
+                ;;
+            esac
             case "${SUBJECT}" in
-              Merge\ *|*\(infra\):*|docs*|test*|chore*|ci*)
+              Merge\ *|Revert\ *|*\(infra\):*|docs*|test*|chore*|ci*)
                 continue
                 ;;
               feat\(*\):*)

@@ -258,6 +258,7 @@ fn test_e2e_cli_in_project_cwd_encrypted_sync_and_storage_overlap_guard() {
     let run_cli = |dir: &std::path::Path, args: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_dotler"))
             .env("HOME", &home_dir)
+            .env("USERPROFILE", &home_dir)
             .env("DOTLER_MOCK_KEYRING", "1")
             .env("DOTLER_PASSPHRASE", "cli-cwd-pass-123")
             .current_dir(dir)
@@ -370,6 +371,7 @@ fn test_e2e_cli_cwd_multi_project_tidy_purge_isolation() {
     let run_cli = |dir: &std::path::Path, args: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_dotler"))
             .env("HOME", &home_dir)
+            .env("USERPROFILE", &home_dir)
             .env("DOTLER_MOCK_KEYRING", "1")
             .current_dir(dir)
             .stdin(std::process::Stdio::null())

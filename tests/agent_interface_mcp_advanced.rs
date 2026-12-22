@@ -366,6 +366,7 @@ literal.key enc=full
     // Spawn `dotler mcp` from home_dir (NOT project_dir) without passphrase.
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_dotler"))
         .env("HOME", &sandbox.home_dir)
+        .env("USERPROFILE", &sandbox.home_dir)
         .env("DOTLER_MOCK_KEYRING", "1")
         .env_remove("DOTLER_PASSPHRASE")
         .current_dir(&sandbox.home_dir)

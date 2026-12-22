@@ -103,6 +103,7 @@ files = "*"
     fn cmd(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_dotler"));
         cmd.env("HOME", &self.home_dir)
+            .env("USERPROFILE", &self.home_dir)
             .env("DOTLER_MOCK_KEYRING", "1")
             .env_remove("DOTLER_PASSPHRASE")
             .env_remove("DOTLER_TEST_CONFIRM_INPUT")

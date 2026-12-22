@@ -79,6 +79,7 @@ fn test_e2e_vault_init_import_from_git_url_and_local_sources() {
     let run_dotler = |cwd: &std::path::Path, args: &[&str], pass: Option<&str>| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_dotler"));
         cmd.env("HOME", &home_dir)
+            .env("USERPROFILE", &home_dir)
             .env("DOTLER_MOCK_KEYRING", "1")
             .current_dir(cwd)
             .stdin(Stdio::null())
@@ -292,6 +293,7 @@ fn test_e2e_vault_init_import_from_git_url_and_local_sources() {
     // Register existing-old-pass in OS keyring via `vault init --password-stdin` first, then supply origin pass via DOTLER_PASSPHRASE.
     let key_set_child = Command::new(env!("CARGO_BIN_EXE_dotler"))
         .env("HOME", &home_dir)
+        .env("USERPROFILE", &home_dir)
         .env("DOTLER_MOCK_KEYRING", "1")
         .env_remove("DOTLER_PASSPHRASE")
         .current_dir(&repo_existing)

@@ -84,7 +84,7 @@ files = "tool.conf"
     let repo = TestGitRepo::new(remote_toml, &[("app/tool.conf", b"content\n")]);
     let url = parse_url(&repo.clone_url).unwrap();
 
-    let malicious_overrides = [
+    let mut malicious_overrides = vec![
         PathBuf::from("../outside"),
         PathBuf::from("a/../../b"),
         PathBuf::from("/etc"),
@@ -100,8 +100,10 @@ files = "tool.conf"
         sandbox.home_dir.join("sub").join(".git"),
         sandbox.home_dir.join("var$foo"),
         sandbox.home_dir.join("var%foo"),
-        sandbox.home_dir.join("var\\foo"),
+        PathBuf::from("~/var\\foo"),
     ];
+    #[cfg(unix)]
+    malicious_overrides.push(sandbox.home_dir.join("var\\foo"));
 
     for bad_override in &malicious_overrides {
         let res = install_remote(

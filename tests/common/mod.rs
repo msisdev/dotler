@@ -294,6 +294,7 @@ impl CliTestSandbox {
     pub fn cmd(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_dotler"));
         cmd.env("HOME", &self.home_dir)
+            .env("USERPROFILE", &self.home_dir)
             .env_remove("DOTLER_PASSPHRASE")
             .current_dir(&self.repo_dir)
             .stdin(Stdio::null());
@@ -329,6 +330,7 @@ impl CliTestSandbox {
     fn mcp_cmd(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_dotler"));
         cmd.env("HOME", &self.home_dir)
+            .env("USERPROFILE", &self.home_dir)
             .env_remove("DOTLER_PASSPHRASE")
             .current_dir(&self.repo_dir)
             .arg("mcp")

@@ -29,7 +29,7 @@ Single-line JSON on `stdout`, zero ANSI escape sequences.
 
 ```json
 {"ok":true,"command":"check","data":{"status":"valid","groups_checked":2}}
-{"ok":false,"error_code":"INVALID_ATTRIBUTE","message":"...","location":"dotler.toml:4","hint":"..."}
+{"ok":false,"error_code":"CONFIG_ERROR","message":"...","location":"dotler.toml:4","hint":"..."}
 ```
 
 ## MCP server (`dotler mcp`)
@@ -79,6 +79,6 @@ Single-line JSON on `stdout`, zero ANSI escape sequences.
 | :--- | :--- | :--- |
 | `0` | Success | Completed, `--dry-run`, or declined prompt |
 | `1` | Sync conflict | Local/repo conflict without `--force`, or format mismatch needing `tidy` |
-| `2` | Config / argument error | Invalid flags, TOML error, unknown `os-*`, invalid attribute, missing group, I/O error |
-| `3` | Security blocked | `..`, boundary/symlink escape, repo symlink, `.git` / `~/.config/dotler`, group collision |
-| `4` | Auth / lock error | Wrong passphrase/mnemonic, `vault_id` mismatch, missing non-interactive passphrase, lock timeout |
+| `2` | Config / argument error | Invalid flags, TOML error, unknown `os-*`, invalid attribute, missing group, cross-group collision, malformed mnemonic, or I/O error |
+| `3` | Security blocked | `..`, boundary/symlink escape, repo symlink, or `.git` / `~/.config/dotler` target |
+| `4` | Auth / lock error | Wrong passphrase or recovery mnemonic unlock failure, `vault_id` mismatch, missing non-interactive passphrase, or lock timeout |

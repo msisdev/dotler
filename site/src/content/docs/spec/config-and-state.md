@@ -48,11 +48,11 @@ Created lazily on first write:
 
 | Status | Meaning |
 | :--- | :--- |
-| `Synced` | OS hash == repo hash == `state.db` hash |
-| `ModifiedLocally` | OS changed since `state.db`; repo unchanged |
-| `ModifiedInRepo` | Repo changed since `state.db`; OS unchanged |
+| `Synced` | OS hash == repo hash |
+| `ModifiedLocally` | OS changed since `state.db` (repo unchanged), or new untracked OS-only file (`db_hash = None`) |
+| `ModifiedInRepo` | Repo changed since `state.db` (OS unchanged), or new untracked repo-only file (`db_hash = None`) |
 | `Conflict` | Both OS and repo differ from `state.db` and each other |
-| `MissingLocally` | Present in repo, absent on OS |
-| `MissingInRepo` | Present on OS, absent in repo |
+| `MissingLocally` | Previously tracked in `state.db` and present in repo, absent on OS |
+| `MissingInRepo` | Previously tracked in `state.db` and present on OS, absent in repo |
 | `EncryptionMismatch` | Repo format does not match current `enc` / `enc=full` rule |
 | `Orphaned` | Recorded in `state.db`, no longer matched by `dotler.toml` |

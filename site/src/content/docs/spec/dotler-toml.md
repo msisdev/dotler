@@ -97,7 +97,10 @@ Violations exit with code `3`:
 - Boundary: resolved paths and OS symlinks must stay inside `~` (for `~` groups) or `cwd` (for `.` groups).
 - Repo symlinks: forbidden inside `<repo>`.
 - Storage overlap: target paths in `.` groups cannot overlap `<repo>/dotler.toml` or `<repo>/<group>/`.
-- Collisions: two groups cannot resolve to the same OS file without `!<pattern>` disambiguation.
+
+Cross-group file collisions exit with code `2`:
+
+- Two groups cannot resolve to the same OS file without `!<pattern>` disambiguation.
 
 ## Example
 

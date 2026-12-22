@@ -264,15 +264,12 @@ fn test_empirical_process_crash_releases_kernel_lock_and_preserves_file() {
         .expect("spawn child");
     wait_for_marker(&ready_path, Duration::from_secs(5));
     assert!(lock_path.exists());
-    // Abruptly kill child process with SIGKILL (kill -9)
+    // Abruptly kill child process (`SIGKILL` on Unix, `TerminateProcess` on Windows)
     let pid = child.id();
-    println!("Killing child process PID {} with SIGKILL...", pid);
-    let kill_status = Command::new("kill")
-        .arg("-9")
-        .arg(pid.to_string())
-        .status()
-        .expect("kill -9 command");
-    assert!(kill_status.success(), "SIGKILL must succeed");
+    println!("Killing child process PID {} abruptly...", pid);
+    child
+        .kill()
+        .expect("abrupt process termination must succeed");
     let _ = child.wait();
     // Invariant: dotler.lock must still exist on disk
     assert!(
@@ -316,12 +313,16 @@ fn test_empirical_lock_preexisting_content_preserved_without_truncation() {
         let _guard = lock
             .acquire(Duration::from_millis(500), Duration::from_millis(10))
             .expect("acquire lock on non-empty file");
-        // Verify content was NOT truncated while held
-        let current_content = fs::read(&lock_path).expect("read content");
-        assert_eq!(
-            current_content, test_content,
-            "truncate(false) must preserve existing file content"
-        );
+        // Verify content was NOT truncated while held (Unix advisory locking permits separate reads;
+        // Windows mandatory LockFileEx blocks separate reads until release, verified right below).
+        #[cfg(unix)]
+        {
+            let current_content = fs::read(&lock_path).expect("read content");
+            assert_eq!(
+                current_content, test_content,
+                "truncate(false) must preserve existing file content"
+            );
+        }
     }
     // Verify content is still preserved after release
     let post_content = fs::read(&lock_path).expect("read post content");
@@ -436,19 +437,16 @@ fn test_empirical_sqlite_wal_abrupt_termination_survives_without_corruption() {
         .spawn()
         .expect("spawn writer child");
     wait_for_marker(&ready_path, Duration::from_secs(5));
-    // Let the child write for 80ms, then abruptly KILL it with SIGKILL (-9)
+    // Let the child write for 80ms, then abruptly terminate it
     thread::sleep(Duration::from_millis(80));
     let pid = child.id();
     println!(
-        "Sending SIGKILL to SQLite writer PID {} mid-transaction...",
+        "Abruptly terminating SQLite writer PID {} mid-transaction...",
         pid
     );
-    let kill_status = Command::new("kill")
-        .arg("-9")
-        .arg(pid.to_string())
-        .status()
-        .expect("kill -9");
-    assert!(kill_status.success());
+    child
+        .kill()
+        .expect("abrupt SQLite writer termination must succeed");
     let _ = child.wait();
     // Now open the database with a new connection and verify WAL recovery & integrity
     let raw_conn = Connection::open(&db_path).expect("open raw conn after SIGKILL");

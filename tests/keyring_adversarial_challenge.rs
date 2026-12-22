@@ -461,7 +461,8 @@ fn helper_headless_malformed_dbus_process() {
                 // Expected failure when daemon is unreachable
             }
             Ok(()) => {
-                // In case platform mock or desktop daemon intercepted it
+                // Clean up if a live platform keyring backend accepted the test entry.
+                let _ = OsKeyring::delete();
             }
             Err(other) => {
                 eprintln!("Unexpected error type on set: {:?}", other);

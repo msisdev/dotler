@@ -1,9 +1,9 @@
 .landing-note {
   margin-top: 3rem;
   padding-top: 1.25rem;
-  border-top: 1px solid var(--sl-color-hairline);
-  font-size: var(--sl-text-sm);
-  color: var(--sl-color-gray-3);
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
   text-align: center;
 }
 

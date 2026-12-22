@@ -55,33 +55,43 @@ jobs:
       - name: Verify crates.io package dry-run
         run: cargo publish --locked --dry-run
 
-  build-book:
-    name: Build mdBook (main)
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+  build-site:
+    name: Build Documentation Site
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup mdBook
-        uses: peaceiris/actions-mdbook@v2
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          mdbook-version: "latest"
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
 
-      - name: Build mdBook
-        working-directory: ./book
-        run: mdbook build
+      - name: Install site dependencies
+        working-directory: ./site
+        run: npm ci
+
+      - name: Build Starlight site
+        working-directory: ./site
+        run: |
+          npm run build
+          test -f dist/index.html
+          test -f dist/install.sh
+          test -f dist/install.ps1
 
       - name: Upload Pages artifact
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ./book/book
+          path: ./site/dist
 
   deploy-pages:
-    name: Deploy mdBook to GitHub Pages (main)
+    name: Deploy Site to GitHub Pages (main)
     needs:
       - test
-      - build-book
+      - build-site
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:

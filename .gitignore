@@ -24,5 +24,7 @@ target
 # Added by cargo
 
 /target
-/book/book
+/site/dist
+/site/.astro
+/site/node_modules
 

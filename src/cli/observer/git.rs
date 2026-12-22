@@ -18,9 +18,9 @@ use crate::engine::remote::{
 
 pub(super) fn derive_clone_repo_name(clone_url: &str) -> &str {
     clone_url
-        .trim_end_matches('/')
+        .trim_end_matches(['/', '\\'])
         .trim_end_matches(".git")
-        .rsplit('/')
+        .rsplit(['/', '\\'])
         .next()
         .filter(|name| !name.is_empty())
         .unwrap_or("dotfiles")

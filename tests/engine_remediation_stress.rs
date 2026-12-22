@@ -378,6 +378,8 @@ fn test_import_files_hash_match_skip_commits_sqlite_upsert_plain() {
     let dotler_toml = r#"
 [tool]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "test.conf"
 "#;
     let repo_config = RepoConfig::parse(dotler_toml).unwrap();
@@ -447,6 +449,8 @@ recovery_slot = "{}"
 
 [secure]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "secret.env enc"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot

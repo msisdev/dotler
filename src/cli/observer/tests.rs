@@ -40,6 +40,14 @@ fn test_derive_clone_repo_name_handles_urls_and_suffixes() {
         derive_clone_repo_name("https://example.com/"),
         "example.com"
     );
+    assert_eq!(
+        derive_clone_repo_name(r"file://C:\Users\alice\bare_repo.git"),
+        "bare_repo"
+    );
+    assert_eq!(
+        derive_clone_repo_name(r"C:\Users\alice\my-dots\"),
+        "my-dots"
+    );
     assert_eq!(derive_clone_repo_name(""), "dotfiles");
 }
 

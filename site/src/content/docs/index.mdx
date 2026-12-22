@@ -4,6 +4,9 @@ description: A dotfile manager with selective encryption, Git sharing, and built
 template: splash
 hero:
   layout: centered
+  announcement:
+    text: Experimental / Pre-Release — v0.10.0
+    link: https://github.com/msisdev/dotler/releases
   title: dotler
   tagline: A dotfile manager with selective encryption, Git sharing, and built-in AI/MCP tooling.
   actions:
@@ -17,10 +20,17 @@ hero:
 ---
 
 import { Card, CardGrid, Tabs, TabItem } from '@astrojs/starlight/components';
+import { ContainerSection } from 'lucode-starlight/components';
+
+<ContainerSection width="lg">
 
 :::caution[Experimental / Pre-Release]
 `dotler` is under active development and has not reached a stable `1.0` release yet. Commands, configuration formats, and behavior may change without notice.
 :::
+
+</ContainerSection>
+
+<ContainerSection width="lg">
 
 ## Install
 
@@ -42,6 +52,10 @@ import { Card, CardGrid, Tabs, TabItem } from '@astrojs/starlight/components';
   </TabItem>
 </Tabs>
 
+</ContainerSection>
+
+<ContainerSection width="lg">
+
 ## What it does
 
 <CardGrid>
@@ -58,6 +72,10 @@ import { Card, CardGrid, Tabs, TabItem } from '@astrojs/starlight/components';
     Includes a one-shot environment briefing (`dotler ai`), structured JSON output (`--json`), dry-run mode (`--dry-run`), and a built-in MCP server (`dotler mcp`).
   </Card>
 </CardGrid>
+
+</ContainerSection>
+
+<ContainerSection width="lg">
 
 ## A quick look at `dotler.toml`
 
@@ -89,3 +107,5 @@ tokens/* enc=full
 <div class="landing-note">
   <em>This project was generated with AI.</em>
 </div>
+
+</ContainerSection>

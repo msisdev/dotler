@@ -59,17 +59,17 @@ import { ContainerSection } from 'lucode-starlight/components';
 ## What it does
 
 <CardGrid>
-  <Card title="Declarative Configuration" icon="setting">
-    Declare target paths and `.gitignore`-style rules in a single `dotler.toml`. Run `dotler import` to collect files and `dotler export` to deploy them without symlinks.
+  <Card title="One config, no symlinks" icon="setting">
+    List your dotfiles in `dotler.toml` and sync them across machines as regular files.
   </Card>
-  <Card title="Selective Encryption" icon="approve-check">
-    Encrypt sensitive files alongside plaintext dotfiles in the same repository. Choose content encryption (`enc`) or full path-and-content encryption (`enc=full`).
+  <Card title="Selective encryption" icon="approve-check">
+    Encrypt sensitive files inside the same repo, with optional filename hiding.
   </Card>
-  <Card title="Git Sharing" icon="github">
-    Inspect, clone, or install dotfile groups from remote Git repositories with `dotler git`, even on machines without a `git` binary installed.
+  <Card title="Git sharing built in" icon="github">
+    Inspect, clone, or install remote configs even without `git` installed.
   </Card>
-  <Card title="AI & MCP Ready" icon="laptop">
-    Includes a one-shot environment briefing (`dotler ai`), structured JSON output (`--json`), dry-run mode (`--dry-run`), and a built-in MCP server (`dotler mcp`).
+  <Card title="Built for AI tools" icon="laptop">
+    Ships with `dotler ai` briefings, `--json` output, and a built-in MCP server.
   </Card>
 </CardGrid>
 
@@ -77,21 +77,25 @@ import { ContainerSection } from 'lucode-starlight/components';
 
 <ContainerSection width="lg">
 
-## A quick look at `dotler.toml`
+## How `dotler import` works
 
-```toml title="dotler.toml"
+### 1. Files on your system
+
+```text title="~/.config/gh/"
+~/.config/gh/
+├── config.yml        # contains /home/alice/bin
+├── hosts.yml         # auth token
+├── tokens/
+│   └── work.key      # private key
+└── debug.log         # not listed in dotler.toml
+```
+
+### 2. Config
+
+```toml title="~/dotfiles/dotler.toml"
 vault_id = "26ef..."
 password_slot = "L0OX..."
 recovery_slot = "1UKW..."
-
-[ghostty]
-os-nux = "~/.config/ghostty"
-os-mac = "~/.config/ghostty"
-os-win = "~/.config/ghostty"
-files = """
-*
-!*.log
-"""
 
 [gh]
 os-nux = "~/.config/gh"
@@ -103,6 +107,32 @@ hosts.yml enc
 tokens/* enc=full
 """
 ```
+
+### 3. Command
+
+```sh
+dotler import
+```
+
+### 4. Result in your repository
+
+```text title="~/dotfiles/"
+~/dotfiles/
+├── dotler.toml
+└── gh/
+    ├── config.yml                                    # /home/alice → {{ $HOME }}
+    ├── hosts.yml.dotler.enc                          # content encrypted
+    └── 8f3a19c2e4b07d61a5c9e02f4b8d137e.dotler.fenc  # path + content encrypted
+```
+
+| System File (`~/.config/gh/`) | Rule | Repository Output (`~/dotfiles/gh/`) |
+| :--- | :--- | :--- |
+| `config.yml` | `config.yml tpl` | `config.yml` (home path replaced with `{{ $HOME }}`) |
+| `hosts.yml` | `hosts.yml enc` | `hosts.yml.dotler.enc` (content encrypted) |
+| `tokens/work.key` | `tokens/* enc=full` | `8f3a...137e.dotler.fenc` (path + content encrypted) |
+| `debug.log` | *(unmatched)* | Ignored |
+
+Run `dotler export` on another machine to decrypt files, expand `{{ $HOME }}`, and write regular files without symlinks.
 
 <div class="landing-note">
   <em>This project was generated with AI.</em>

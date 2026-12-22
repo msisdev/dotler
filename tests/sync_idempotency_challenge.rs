@@ -24,6 +24,8 @@ fn test_export_idempotency_avoids_io_and_preserves_file_inode_and_mtime() {
     let toml_str = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "shell/.bashrc"
 "#;
     let config = RepoConfig::parse(toml_str).unwrap();
@@ -113,6 +115,8 @@ recovery_slot = "{}"
 
 [secrets]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "credentials.env enc"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
@@ -206,6 +210,8 @@ recovery_slot = "{}"
 
 [secrets]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "token.txt enc"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
@@ -257,6 +263,8 @@ fn test_export_conflict_guard_aborts_with_exit_code_1_and_preserves_local_edits(
     let toml_str = r#"
 [configs]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "app/config.json"
 "#;
     let config = RepoConfig::parse(toml_str).unwrap();
@@ -354,6 +362,8 @@ fn test_export_conflict_in_multi_file_halts_prior_to_unrelated_writes() {
     let toml_str = r#"
 [group_a]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = """
 file_a.txt
 file_b.txt

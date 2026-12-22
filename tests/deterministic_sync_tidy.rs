@@ -27,6 +27,8 @@ recovery_slot = "{}"
 
 [secret]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "secret.txt enc"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
@@ -65,6 +67,8 @@ recovery_slot = "{}"
 
 [secret]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "secret.txt"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
@@ -98,6 +102,8 @@ fn test_tidy_orphan_keep_policy_preserves_os_file() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "active.sh"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -140,6 +146,8 @@ fn test_tidy_orphan_purge_policy_deletes_os_file() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "active.sh"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -181,6 +189,8 @@ fn test_tidy_strict_physical_isolation_from_installed_files() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "active.sh"
 "#;
     sandbox.write_dotler_toml(toml);

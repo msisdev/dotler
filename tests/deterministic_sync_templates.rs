@@ -37,6 +37,7 @@ fn test_directory_selection_rules_without_wildcard_import_export_and_tidy() {
     // Import using `lua` (directory rule without `/*`), `!cache`, and `!logs/`
     let toml = r#"[nvim]
 os-nux = "~/.config/nvim"
+os-win = "~/.config/nvim"
 os-mac = "~/.config/nvim"
 files = """
 init.lua
@@ -66,6 +67,7 @@ lua
     // Now exclude `lua/plugins` (without `/*`) and verify `Orphaned` status + `tidy` cleanup
     let toml_after = r#"[nvim]
 os-nux = "~/.config/nvim"
+os-win = "~/.config/nvim"
 os-mac = "~/.config/nvim"
 files = """
 init.lua
@@ -141,6 +143,7 @@ recovery_slot = "{}"
 
 [shell]
 os-nux = "~"
+os-win = "~"
 os-mac = "~"
 files = """
 .gitconfig tpl
@@ -218,6 +221,7 @@ files = """
     let toml_plain_tpl = r#"
 [shell]
 os-nux = "~"
+os-win = "~"
 os-mac = "~"
 files = """
 .gitconfig tpl

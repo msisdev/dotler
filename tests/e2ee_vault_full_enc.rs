@@ -60,10 +60,8 @@ fn test_full_encryption_enc_full_import_export_tidy_check_and_literal_warning() 
         b"PRIVATE_CLIENT_KEY_MATERIAL",
     )
     .unwrap();
-    let conf_plain = format!(
-        "IdentityFile {}/.ssh/clients/acme-corp/secret_key\n",
-        home_dir.display()
-    );
+    let home_posix = home_dir.to_string_lossy().replace('\\', "/");
+    let conf_plain = format!("IdentityFile {home_posix}/.ssh/clients/acme-corp/secret_key\n");
     fs::write(
         ssh_os.join("clients/acme-corp/client.conf"),
         conf_plain.as_bytes(),
@@ -229,9 +227,10 @@ fn test_full_encryption_rekeying_on_vault_from_and_remote_git_install() {
     fs::create_dir_all(&repo_a).unwrap();
     fs::create_dir_all(&repo_b).unwrap();
 
+    let home_posix = home_dir.to_string_lossy().replace('\\', "/");
     fs::write(
         app_os.join("nested/token.conf"),
-        format!("HOME_PATH={}\nTOKEN=xyz\n", home_dir.display()).as_bytes(),
+        format!("HOME_PATH={home_posix}\nTOKEN=xyz\n").as_bytes(),
     )
     .unwrap();
 
@@ -428,11 +427,16 @@ fn test_full_encryption_rekeying_on_vault_from_and_remote_git_install() {
         &mut noop,
     )
     .unwrap();
-    let expected_installed = sandbox_home.join(".config/secret_app/nested/token.conf");
+    let expected_installed = sandbox_home
+        .join(".config")
+        .join("secret_app")
+        .join("nested")
+        .join("token.conf");
+    let sandbox_home_posix = sandbox_home.to_string_lossy().replace('\\', "/");
     assert_eq!(inst_rep.installed_files, vec![expected_installed.clone()]);
     assert_eq!(
         fs::read_to_string(&expected_installed).unwrap(),
-        format!("HOME_PATH={}\nTOKEN=xyz\n", sandbox_home.display())
+        format!("HOME_PATH={sandbox_home_posix}\nTOKEN=xyz\n")
     );
 
     let uninst_rep = uninstall_remote(&["app".to_string()], &state_db, &lock, false).unwrap();

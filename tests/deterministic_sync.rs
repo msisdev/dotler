@@ -17,6 +17,8 @@ fn test_plan_all_synced_happy_path() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "test.sh"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -59,6 +61,8 @@ fn test_plan_detects_modified_locally() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "test.sh"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -101,6 +105,8 @@ fn test_plan_detects_modified_in_repo() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "test.sh"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -143,6 +149,8 @@ fn test_plan_detects_missing_locally() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "test.sh"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -183,6 +191,8 @@ fn test_plan_detects_missing_in_repo() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "test.sh"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -229,6 +239,8 @@ recovery_slot = "{}"
 
 [secret]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "secret.txt enc"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
@@ -255,6 +267,8 @@ fn test_plan_detects_orphaned_synced_files() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "new.sh"
 "#;
     sandbox.write_dotler_toml(toml);

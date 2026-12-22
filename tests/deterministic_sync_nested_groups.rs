@@ -258,7 +258,12 @@ fn test_tidy_relocates_full_encrypted_archives_between_parent_and_subgroup_lossl
     );
 
     let rec_after_split = state_db
-        .get_synced_file(&notes_dir.join("career/roadmap.md").to_string_lossy())
+        .get_synced_file(
+            &notes_dir
+                .join("career")
+                .join("roadmap.md")
+                .to_string_lossy(),
+        )
         .unwrap()
         .unwrap();
     assert_eq!(rec_after_split.group_name, "vault.career");
@@ -303,7 +308,12 @@ fn test_tidy_relocates_full_encrypted_archives_between_parent_and_subgroup_lossl
     assert_eq!(count_fenc_files_nonrecursive(&workspace.join("vault")), 2);
 
     let rec_after_merge = state_db
-        .get_synced_file(&notes_dir.join("career/roadmap.md").to_string_lossy())
+        .get_synced_file(
+            &notes_dir
+                .join("career")
+                .join("roadmap.md")
+                .to_string_lossy(),
+        )
         .unwrap()
         .unwrap();
     assert_eq!(rec_after_merge.group_name, "vault");

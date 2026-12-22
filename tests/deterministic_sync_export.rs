@@ -18,6 +18,8 @@ fn test_export_fresh_deployment_atomic_staging() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "app.conf"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -53,6 +55,8 @@ fn test_export_hash_match_idempotency_skip() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "app.conf"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -85,6 +89,8 @@ fn test_export_local_conflict_blocks_write_without_force() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "app.conf"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -136,6 +142,8 @@ fn test_export_force_overwrites_conflict() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "app.conf"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -187,6 +195,8 @@ recovery_slot = "{}"
 
 [secret]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "secret.txt enc"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
@@ -216,6 +226,8 @@ fn test_export_dry_run_leaves_filesystem_and_db_untouched() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "dry.conf"
 "#;
     sandbox.write_dotler_toml(toml);

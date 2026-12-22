@@ -169,7 +169,7 @@ fn import_prunes_locally_deleted_files_and_preserves_unexported_remote_files() {
     assert!(repo_dir.join("notes/remote.md").is_file());
     assert!(
         state_db
-            .get_synced_file(&notes_dir.join("sub/old.md").to_string_lossy())
+            .get_synced_file(&notes_dir.join("sub").join("old.md").to_string_lossy())
             .unwrap()
             .is_none()
     );

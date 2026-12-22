@@ -172,7 +172,7 @@ impl CommandObserver for RejectTidyObserver {
 #[test]
 fn tidy_prunes_locally_deleted_repo_files_and_preserves_unexported_files() {
     let env = TidyTestEnv::new();
-    let notes_os = env.home_dir.join(".config/notes");
+    let notes_os = env.home_dir.join(".config").join("notes");
     fs::create_dir_all(&notes_os).unwrap();
     fs::write(notes_os.join("keep.md"), b"keep\n").unwrap();
 
@@ -186,7 +186,7 @@ fn tidy_prunes_locally_deleted_repo_files_and_preserves_unexported_files() {
 
     let pass = SecretString::new("tidy-deleted-enc-pass".to_string());
     let (vcfg, vkey, _) = init_vault(&pass).unwrap();
-    let sec_os = env.home_dir.join(".config/sec");
+    let sec_os = env.home_dir.join(".config").join("sec");
     fs::create_dir_all(&sec_os).unwrap();
     let enc_repo = env.repo_dir.join("sec/old.key.dotler.enc");
     fs::create_dir_all(enc_repo.parent().unwrap()).unwrap();
@@ -197,7 +197,7 @@ fn tidy_prunes_locally_deleted_repo_files_and_preserves_unexported_files() {
     for (target, group, rel) in [
         (notes_os.join("keep.md"), "notes", "keep.md"),
         (
-            notes_os.join("nested/deleted.md"),
+            notes_os.join("nested").join("deleted.md"),
             "notes",
             "nested/deleted.md",
         ),
@@ -271,7 +271,7 @@ fn tidy_prunes_locally_deleted_repo_files_and_preserves_unexported_files() {
 
     assert!(
         env.state_db
-            .get_synced_file(&notes_os.join("nested/deleted.md").to_string_lossy())
+            .get_synced_file(&notes_os.join("nested").join("deleted.md").to_string_lossy())
             .unwrap()
             .is_none()
     );
@@ -353,7 +353,7 @@ fn tidy_purge_on_cwd_group_isolates_other_projects_and_prunes_empty_subdirs() {
     assert_eq!(rep.removed_from_repo, 1);
     assert_eq!(
         rep.removed_os_orphans,
-        vec![project_b.join("old/legacy.env")]
+        vec![project_b.join("old").join("legacy.env")]
     );
 
     // `project_b/old` was pruned cleanly while `project_b` and `project_a` remain intact.
@@ -362,13 +362,13 @@ fn tidy_purge_on_cwd_group_isolates_other_projects_and_prunes_empty_subdirs() {
     assert!(project_a.join("old/legacy.env").is_file());
     assert!(
         state_db
-            .get_synced_file(&project_a.join("old/legacy.env").to_string_lossy())
+            .get_synced_file(&project_a.join("old").join("legacy.env").to_string_lossy())
             .unwrap()
             .is_some()
     );
     assert!(
         state_db
-            .get_synced_file(&project_b.join("old/legacy.env").to_string_lossy())
+            .get_synced_file(&project_b.join("old").join("legacy.env").to_string_lossy())
             .unwrap()
             .is_none()
     );

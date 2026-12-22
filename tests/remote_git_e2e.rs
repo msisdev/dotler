@@ -24,7 +24,7 @@ fn test_remote_git_multi_manifest_bfs_unicode_order_and_explicit_subpath() {
 
     fs::write(
         worktree.join("z_cfg").join("dotler.toml"),
-        "[zsh]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \".zshrc\"\n",
+        "[zsh]\nos-nux = \"~\"\nos-win = \"~\"\nos-mac = \"~\"\nfiles = \".zshrc\"\n",
     )
     .unwrap();
     fs::write(
@@ -35,7 +35,7 @@ fn test_remote_git_multi_manifest_bfs_unicode_order_and_explicit_subpath() {
 
     fs::write(
         worktree.join("a_cfg").join("dotler.toml"),
-        "[nvim]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \"init.lua\"\n",
+        "[nvim]\nos-nux = \"~\"\nos-win = \"~\"\nos-mac = \"~\"\nfiles = \"init.lua\"\n",
     )
     .unwrap();
     fs::write(
@@ -46,7 +46,7 @@ fn test_remote_git_multi_manifest_bfs_unicode_order_and_explicit_subpath() {
 
     fs::write(
         worktree.join("a_cfg").join("deep").join("dotler.toml"),
-        "[tmux]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \".tmux.conf\"\n",
+        "[tmux]\nos-nux = \"~\"\nos-win = \"~\"\nos-mac = \"~\"\nfiles = \".tmux.conf\"\n",
     )
     .unwrap();
     fs::write(

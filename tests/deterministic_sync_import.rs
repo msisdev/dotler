@@ -20,6 +20,8 @@ fn test_import_fresh_files_to_repo_atomic_staging() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "script.sh"
 "#;
     sandbox.write_dotler_toml(toml);
@@ -59,6 +61,8 @@ recovery_slot = "{}"
 
 [secret]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "secret.txt enc"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
@@ -105,6 +109,8 @@ recovery_slot = "{}"
 
 [secret]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = "secret.txt enc"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
@@ -139,6 +145,8 @@ fn test_import_per_file_wal_db_commit() {
     let toml = r#"
 [batch]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = """
 file1.txt
 file2.txt
@@ -181,6 +189,8 @@ fn test_import_files_upserts_synced_files_on_hash_match() {
     let toml = r#"
 [shell]
 os-nux = "~"
+os-mac = "~"
+os-win = "~"
 files = ".bashrc"
 "#;
     let repo_config = RepoConfig::parse(toml).unwrap();
@@ -225,13 +235,14 @@ fn test_sync_wildcard_home_filters_internal_state_and_git() {
     fs::create_dir_all(&internal_repo).unwrap();
     fs::write(
         internal_repo.join("dotler.toml"),
-        "[shell]\nos-nux = \"~\"\nfiles = \"*\"\n",
+        "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"*\"\n",
     )
     .unwrap();
 
     let toml = r#"
 [shell]
 os-nux = "~"
+os-win = "~"
 os-mac = "~"
 files = "*"
 "#;

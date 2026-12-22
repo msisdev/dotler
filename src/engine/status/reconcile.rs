@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::repo::{
-    SelectionMode, SelectionRule, evaluate_selection, unrender_home_template,
+    SelectionMode, SelectionRule, evaluate_selection, join_posix_rel, unrender_home_template,
     validate_os_target_path_with_home,
 };
 use crate::crypto::vault::{CONTENT_ENC_SUFFIX, FULL_ENC_SUFFIX};
@@ -49,10 +49,11 @@ pub(super) fn build_file_plan(
     let is_encrypted = mode_val.is_encrypted();
     let is_full_encrypted = mode_val.is_full_encrypted();
     let is_template = mode_val.is_template();
-    let plain_repo_path = ctx.group_repo_dir.join(&rel_path);
-    let enc_repo_path = ctx
-        .group_repo_dir
-        .join(format!("{rel_path}{CONTENT_ENC_SUFFIX}"));
+    let plain_repo_path = join_posix_rel(ctx.group_repo_dir, &rel_path);
+    let enc_repo_path = join_posix_rel(
+        ctx.group_repo_dir,
+        &format!("{rel_path}{CONTENT_ENC_SUFFIX}"),
+    );
     let full_enc_repo_path = ctx.engine.vault_key.map(|k| {
         ctx.group_repo_dir
             .join(k.derive_full_enc_filename(&rel_path))

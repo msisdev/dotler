@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::repo::{
     SelectionMode, evaluate_selection, group_matches_filter, group_repo_dir, is_symlink,
-    parse_selection_rules, split_group_root_and_subpath,
+    join_posix_rel, parse_selection_rules, split_group_root_and_subpath,
 };
 use crate::crypto::vault::CONTENT_ENC_SUFFIX;
 use crate::engine::EngineError;
@@ -68,7 +68,7 @@ pub(super) fn plan_repo_file_entry(
         .unwrap_or_else(|| state.engine.effective_home_dir());
     let rules = parse_selection_rules(&owner_cfg.files)?;
 
-    let os_path = group_base.join(&clean_rel_owned);
+    let os_path = join_posix_rel(&group_base, &clean_rel_owned);
     let os_path_str = os_path.to_string_lossy().to_string();
     let has_matching_sync_record = state.synced_by_target.get(&os_path_str).is_some_and(|rec| {
         let (rec_root, _) = split_group_root_and_subpath(&rec.group_name);
@@ -155,9 +155,10 @@ fn plan_mode_reconciliation(
             }
         }
         Some(m) if m.is_content_encrypted() => {
-            let enc_path = entry
-                .owner_repo_dir
-                .join(format!("{}{CONTENT_ENC_SUFFIX}", entry.clean_rel));
+            let enc_path = join_posix_rel(
+                &entry.owner_repo_dir,
+                &format!("{}{CONTENT_ENC_SUFFIX}", entry.clean_rel),
+            );
             if entry.src_kind == RepoArtifactKind::ContentEnc && entry.path == enc_path {
                 record_noop_repo_entry(state, entry, PlanDirection::EncryptToRepo)?;
             } else {
@@ -178,7 +179,7 @@ fn plan_mode_reconciliation(
             }
         }
         Some(m) if m.is_included() => {
-            let plain_path = entry.owner_repo_dir.join(&entry.clean_rel);
+            let plain_path = join_posix_rel(&entry.owner_repo_dir, &entry.clean_rel);
             if is_enc_artifact || entry.path != plain_path {
                 if is_enc_artifact {
                     require_vault(state.engine, "decryption")?;

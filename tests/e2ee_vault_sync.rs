@@ -428,6 +428,7 @@ fn test_user_plain_enc_non_collision_and_legacy_archive_tidy_migration() {
         cmd.current_dir(&repo_dir)
             .env("HOME", &home_dir)
             .env("USERPROFILE", &home_dir)
+            .env("DOTLER_MOCK_KEYRING", "1")
             .env("DOTLER_PASSPHRASE", "legacy-mig-pass-777")
             .args(args);
         if let Some(s) = stdin_str {

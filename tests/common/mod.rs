@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use dotler::config::repo::{OsInfo, RepoConfig, VaultConfig};
+use dotler::config::repo::{OsInfo, RepoConfig, VaultConfig, join_posix_rel};
 use dotler::config::state::{DotlerLock, DotlerLockGuard, StateDb};
 use dotler::crypto::SecretString;
 use dotler::crypto::keyring::{OsKeyring, PASSPHRASE_ENV_VAR};
@@ -100,7 +100,7 @@ impl SyncTestSandbox {
     }
 
     pub fn write_home_file(&self, rel_path: &str, content: &[u8]) -> PathBuf {
-        let full_path = self.home_dir.join(rel_path);
+        let full_path = join_posix_rel(&self.home_dir, rel_path);
         if let Some(parent) = full_path.parent() {
             fs::create_dir_all(parent).unwrap();
         }
@@ -109,11 +109,11 @@ impl SyncTestSandbox {
     }
 
     pub fn read_home_file(&self, rel_path: &str) -> Option<Vec<u8>> {
-        fs::read(self.home_dir.join(rel_path)).ok()
+        fs::read(join_posix_rel(&self.home_dir, rel_path)).ok()
     }
 
     pub fn write_repo_file(&self, rel_path: &str, content: &[u8]) -> PathBuf {
-        let full_path = self.repo_dir.join(rel_path);
+        let full_path = join_posix_rel(&self.repo_dir, rel_path);
         if let Some(parent) = full_path.parent() {
             fs::create_dir_all(parent).unwrap();
         }
@@ -122,7 +122,7 @@ impl SyncTestSandbox {
     }
 
     pub fn read_repo_file(&self, rel_path: &str) -> Option<Vec<u8>> {
-        fs::read(self.repo_dir.join(rel_path)).ok()
+        fs::read(join_posix_rel(&self.repo_dir, rel_path)).ok()
     }
 
     pub fn write_dotler_toml(&self, toml_str: &str) {

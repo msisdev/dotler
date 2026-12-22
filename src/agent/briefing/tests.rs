@@ -36,14 +36,20 @@ fn test_render_briefing_sections() {
     assert!(briefing.contains("## 4. Security Guardrails & Prohibitions"));
     assert!(briefing.contains("keyring_ready: true"));
     assert!(briefing.contains("use_keyring: true"));
+    assert!(briefing.contains("os-arch"));
+    assert!(briefing.contains("os-win"));
+    assert!(briefing.contains("dotler git ls"));
+    assert!(briefing.contains("Exit Codes:"));
 
     let disabled_cfg = LocalConfig {
         use_keyring: false,
+        default_repo: Some("main".to_string()),
         ..Default::default()
     };
     let disabled_briefing = render_briefing(&disabled_cfg, &os_info, false);
     assert!(disabled_briefing.contains("keyring_ready: false"));
     assert!(disabled_briefing.contains("use_keyring: false"));
+    assert!(disabled_briefing.contains("Default Repository: `main`"));
 }
 
 #[test]

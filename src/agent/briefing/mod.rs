@@ -77,6 +77,9 @@ pub fn render_briefing(
         "- Default Devices Priority: {:?}\n",
         snapshot.default_devices
     ));
+    if let Some(ref default_repo) = local_config.default_repo {
+        out.push_str(&format!("- Default Repository: `{default_repo}`\n"));
+    }
     out.push_str("- Registered Repositories:\n");
     if snapshot.registered_repos.is_empty() {
         out.push_str("  - (None configured in ~/.config/dotler/config.toml)\n");

@@ -21,18 +21,20 @@ pub const INIT_AI_HINT: &str = "Run 'dotler ai' for AI context.";
 
 /// Shared static operational guide embedded in `dotler ai` (`render_briefing`).
 pub const SHARED_OPERATIONAL_GUIDE: &str = r#"## 2. Group Layout & Selection Rules (dotler.toml)
-- Official Documentation: https://msisdev.github.io/dotler/
-- Group Path & Hierarchy Rule: All dotfile target paths MUST start with `~` / `~/` (home directory, e.g. `~`, `~/.config/nvim`) or `.` / `./` (current working directory, e.g. `.`, `./config`). Directory traversal (`..`), backslashes, and shell variables (`$HOME`, `%VAR%`) are strictly prohibited. When `dotler.toml` lives inside a project directory using `.`, do NOT set a target path inside `<repo>/<group>/` (rename the group if needed). Dotted sub-groups (`[vault.sleep]`, `[vault.problems.work]`) map to nested repository directories (`vault/sleep/`, `vault/problems/work/`) and derive their OS paths from the top-level `[vault]` group (`<root_path>/sleep`); NEVER define `os-*` or device path keys inside sub-groups—define paths ONLY on the top-level group (`[vault]` takes all non-delegated files when `files` is set, or serves purely as a path anchor when `files` is omitted; passing `vault` on the CLI selects the entire `vault.*` subtree).
+- Docs: https://msisdev.github.io/dotler/
+- Path Prefixes: Group paths must start with `~` / `~/` (home) or `.` / `./` (current dir). No `..`, `\`, `$VAR`, `%VAR%`, `.git`, or `~/.config/dotler`. In `.` groups, target paths cannot overlap `<repo>/dotler.toml` or `<repo>/<group>/`.
+- Path Cascade (first match wins; unmatched groups are skipped):
+  1. Custom device (`-d` / `default_devices` in `~/.config/dotler/config.toml`)
+  2. Specific OS/distro: `os-arch`, `os-debian`, `os-ubuntu`, `os-fedora`, `os-nixos`, `os-alpine`, `os-freebsd`, `os-openbsd`
+  3. OS family fallback: `os-nux`, `os-mac`, `os-win`, `os-bsd`
+- Dotted Sub-Groups: `[vault.sleep]` stores under `vault/sleep/` and derives `<root_path>/sleep`. Define path keys ONLY on top-level `[vault]` (`files` is optional on root). Passing `vault` on CLI targets `vault` and all `vault.*` sub-groups.
 - Selection Rules (Allowlist by Default, Last-Match-Wins):
-  - Unmatched files are ignored by default. Do NOT prepend `!*` when picking specific files, and NEVER use `*` on `~`.
-  - `<pattern>`: Include matching file or directory as plaintext.
-  - `<pattern> enc` (or `<pattern> enc=cont`): Include matching file or directory with content-only XChaCha20-Poly1305 encryption (`<rel_path>.dotler.enc`).
-  - `<pattern> enc=full`: Include matching file or directory with full path + content encryption (`<group>/<32-hex>.dotler.fenc`), hiding subdirectory and file names in the repository (prefer wildcard or directory patterns so literal filenames are not exposed in `dotler.toml`).
-  - `<pattern> tpl`: Include matching UTF-8 text file or directory with bidirectional `{{ $HOME }}` <-> OS home directory substitution (`import` replaces home path with `{{ $HOME }}`; `export` and `git install` render `{{ $HOME }}` to the target home path).
-  - `<pattern> enc tpl` / `<pattern> enc=cont tpl` / `<pattern> enc=full tpl` (order-independent): Combine `{{ $HOME }}` template substitution with content-only (`.dotler.enc`) or full path+content (`.dotler.fenc`) encryption.
-  - `!<pattern>`: Exclude matching file or directory (used to carve out exceptions after a broader rule like `*` or a directory name).
-  - Sequential line-by-line evaluation: rules appearing later override earlier declarations.
-- Manifest Examples:
+  - Unmatched files are ignored by default. Do not prepend `!*` for single files, and never use `*` on `~`.
+  - `<pattern>`: plaintext (`<group>/<rel_path>`)
+  - `<pattern> enc` (or `enc=cont`): content-encrypted (`<group>/<rel_path>.dotler.enc`)
+  - `<pattern> enc=full`: path+content-encrypted (`<group>/<32-hex>.dotler.fenc`; prefer wildcards so filenames stay out of `dotler.toml`)
+  - `<pattern> tpl`: UTF-8 `{{ $HOME }}` <-> OS home path substitution (combinable with `enc` / `enc=full`, order-independent)
+  - `!<pattern>`: exclude (no trailing attributes; later lines override earlier lines)
 
 ```text
 # Pattern A: Select specific files only (no `*` or `!*` needed)
@@ -65,7 +67,7 @@ files = """
 .env.* enc=full
 """
 
-# Pattern D: Partition subfolders via dotted sub-groups (paths defined on top-level only)
+# Pattern D: Partition subfolders via dotted sub-groups (paths on top-level only)
 [vault]
 os-nux = "./notes"
 os-mac = "./notes"
@@ -77,33 +79,35 @@ files = "* enc=full"
 ```
 
 ## 3. Standard Operational Guidelines & Command Cheatsheet
-Always follow the deterministic 5-step agent execution loop:
-1. Inspect or edit `dotler.toml` and dotfiles.
-2. Statically validate configuration: `dotler check --json`
-3. Reconcile formats, relocate files across parent/sub-groups, prune locally deleted repo copies, and clean orphans: `dotler tidy --json` (use `dotler tidy --purge --json` to permanently delete orphaned OS files)
-4. Pre-simulate operations without disk modification:
-   - For collection & deletion pruning: `dotler import --dry-run --json`
-   - For deployment: `dotler export --dry-run --json`
-5. Perform atomic synchronized operations:
-   - `dotler import --json`
-   - `dotler export --json`
+Follow the 5-step execution loop:
+1. Inspect or edit `dotler.toml` and target files.
+2. Validate config and path safety: `dotler check --json`
+3. Reconcile formats, sub-group moves, and orphans: `dotler tidy --json` (pass `--purge` only when explicitly asked to delete orphaned OS files)
+4. Simulate without writes: `dotler import --dry-run --json` or `dotler export --dry-run --json`
+5. Apply changes: `dotler import --json` or `dotler export --json`
 
-MCP Equivalent Tools:
-- `dotler_briefing`: Fetch this briefing and environment status (accepts optional `cwd` for ancestor `dotler.toml` discovery).
-- `dotler_check`: Perform static manifest, path safety, and warning checks (accepts optional `cwd`).
-- `dotler_status`: Reconcile 3-way synchronization state (accepts optional `cwd` and `skip_encrypted`).
-- `dotler_import`: Ingest OS files into repository and prune tracked files deleted locally with atomic staging (accepts optional `cwd` and `skip_encrypted`).
-- `dotler_export`: Deploy repository files with conflict protection (accepts optional `cwd` and `skip_encrypted`).
-- `dotler_tidy`: Reconcile file formats, prune locally deleted tracked files from repository, and clean untracked orphans (`purge: false` by default; accepts optional `cwd` and `skip_encrypted`).
-- `dotler_git_ls`: Inspect remote Git repositories before cloning.
-- `dotler_vault_ls`: Read-only inspection of registered and working-directory repository vaults and OS keyring status (`vault_id`, `vault_hint`, `keyring_status`) without exposing secrets (accepts optional `cwd`).
-- Plaintext-Only & Mixed-Vault Sync: Filtering to plaintext-only groups automatically skips vault unlocking. To operate on plaintext files across mixed or locked repositories without unlocking the vault, pass `--skip-encrypted` (CLI `status`/`import`/`export`/`tidy`) or `skip_encrypted: true` (MCP).
+- Global & Sync Flags: `-j`/`--json`, `-d <device>`, `-r <repo>`, `--dry-run`, `-y`/`--yes` (non-TTY without `--json`), `-f`/`--force` (overwrite conflicts), `-a`/`--all`, `--skip-encrypted` (plaintext-only without unlocking vault; plaintext-only groups skip unlock automatically).
+- Remote Git (`git` binary not required): `dotler git ls <url> [-b <branch>]`, `dotler git clone <url> [group[:alias]...]`, `dotler git install <url> <groups...> [--path <dir>]`, `dotler git uninstall [groups...]`. Prefixes: `gh:`/`github:`, `gl:`/`gitlab:`, `cb:`/`codeberg:`, `srht:`/`sourcehut:`, `bb:`/`bitbucket:`, HTTPS URLs, and `/<subpath>`.
+- Exit Codes: `0` ok, `1` sync conflict or format mismatch (run `tidy`), `2` config/args/IO error, `3` security blocked, `4` auth/lock error.
+- MCP Equivalent Tools (`cwd` supported on repo/vault tools; `skip_encrypted` on `status`/`import`/`export`/`tidy`):
+  - `dotler_briefing`: this briefing and environment snapshot
+  - `dotler_check`: validate manifests, path safety, collisions, and warnings
+  - `dotler_status`: 3-way sync status (`Synced`, `ModifiedLocally`, `ModifiedInRepo`, `Conflict`, `MissingLocally`, `MissingInRepo`, `EncryptionMismatch`, `Orphaned`)
+  - `dotler_import` / `dotler_export` / `dotler_tidy`: atomic sync (`dry_run`, `force` on export, `purge: false` default on tidy)
+  - `dotler_git_ls`: inspect remote Git repo manifests (`url`, `branch?`)
+  - `dotler_vault_ls`: read-only vault and OS keyring status without secrets
 
 ## 4. Security Guardrails & Prohibitions (Zero Secret Leakage)
-- ZERO SECRET LEAKAGE: NEVER ask the user in chat for master passphrases or 12-word recovery mnemonics, and NEVER run commands that display or read 12-word recovery mnemonics (`dotler vault init`, `dotler vault rotate recovery`, `dotler vault rotate key`, `dotler vault recover`) or interactive passphrases (`dotler vault from`, `dotler vault rotate password`) inside an agent shell where secrets could enter LLM context. Instruct the user to run those directly in their local terminal (passphrases and mnemonics are read via hidden TTY prompts, and recovery mnemonics are displayed only to the user).
-- Keyring & Multi-Vault Inspection: You CAN safely run `dotler vault ls --json` (or MCP `dotler_vault_ls`) non-interactively without exposing secrets to inspect `vault_id`, `vault_hint`, `keyring_status` (`vault_slot`, `default_fallback`, `mismatch`, `locked`, `no_vault`, `disabled`, `missing_repo`), and `default_slot_set` across registered repositories. If `use_keyring` is `false` (`keyring_status` is `disabled`), OS keyring storage is intentionally disabled—do NOT ask the user to register keys with `dotler vault init`; instruct them to supply `DOTLER_PASSPHRASE` or run interactively in their terminal (or pass `--skip-encrypted` / `skip_encrypted: true` for plaintext-only sync). Otherwise, if `keyring_ready` is `false` (or `keyring_status` is `locked` / `mismatch`), instruct the user to run `dotler vault init` (or `dotler init`) once in their local terminal.
-- Vault Lifecycle Commands: Instruct the user to run `dotler vault init` to initialize a brand-new vault (or register an existing vault's passphrase in the OS keyring), `dotler vault from <file <repo|path> | git <url> | url <url>>` to share/import an existing vault across repositories or devices (automatically re-keying existing `.dotler.enc` / `.dotler.fenc` files in memory when aligning an already-encrypted repository), `dotler vault rotate password` to rotate the passphrase across all matching locally registered repositories and update the OS keyring without re-encrypting files, `dotler vault rotate recovery` to reissue a fresh 12-word recovery mnemonic across repositories sharing the active `vault_id` without re-encrypting files, and `dotler vault rotate key` to replace the master vault key and re-encrypt all encrypted files across sharing repositories in one shot.
-- Symbolic links are strictly prohibited inside the repository (exit code 3). On the OS side, symlinks pointing to regular files inside the group boundary (`~` or `.`) are dereferenced on `import` and materialized into standalone regular files on `export`.
-- Directory traversal (`..`), symlinks escaping the group boundary (`~` or `.`), overlapping `<repo>/<group>/` storage paths, and environment variable expansions are blocked by path safety invariants (exit code 3).
-- Never overwrite locally modified files without explicit `--force` user authorization.
+- Zero Secret Leakage: NEVER ask the user for passphrases or 12-word recovery mnemonics, and NEVER run mutating vault commands (`vault init`, `vault from`, `vault rotate`, `vault recover`) in an agent shell. Have the user run them directly in their own terminal.
+- Safe Keyring Inspection: Run `dotler vault ls --json` or `dotler_vault_ls` to check `keyring_status` (`vault_slot`, `default_fallback`, `mismatch`, `locked`, `no_vault`, `disabled`, `missing_repo`).
+  - If `use_keyring` is `false` (`disabled`): do NOT ask for `dotler vault init`; instruct the user to run encrypted commands in their terminal or with `DOTLER_PASSPHRASE` (or use `--skip-encrypted` / `skip_encrypted: true` for plaintext files).
+  - If `use_keyring` is `true` and status is `locked` or `mismatch`: ask the user to run `dotler vault init` once in their terminal (or use `--skip-encrypted` for plaintext files).
+- User-Only Vault Commands (instruct user to run in terminal):
+  - `dotler vault init`: create a vault or register an existing vault passphrase in the OS keyring
+  - `dotler vault from <file|git|url> <source>`: import/share a vault across repos (re-keys existing encrypted files in memory)
+  - `dotler vault rotate password`: change passphrase across matching local repos without re-encrypting files
+  - `dotler vault rotate recovery`: reissue a 12-word recovery mnemonic without re-encrypting files
+  - `dotler vault rotate key`: generate a new master key and re-encrypt all encrypted files across sharing repos
+  - `dotler vault recover`: unlock via 12-word mnemonic, set a new passphrase, and rotate recovery mnemonic
+- Filesystem & Conflict Guards: No symlinks inside `<repo>` (exit `3`); OS symlinks inside the group boundary (`~` or `.`) are dereferenced on `import` and materialized as regular files on `export`. Never pass `--force` without explicit user approval.
 "#;

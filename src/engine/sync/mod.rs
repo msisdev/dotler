@@ -177,7 +177,7 @@ impl<'a> SyncEngine<'a> {
     ) -> Result<(), EngineError> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap()
+            .unwrap_or_default()
             .as_secs() as i64;
         self.state_db.upsert_synced_file(&SyncedFileRecord {
             target_path: plan.target_os_path.to_string_lossy().to_string(),

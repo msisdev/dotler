@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::config::local::WalkDir;
 use crate::config::repo::{
-    group_matches_filter, group_repo_dir, is_delegated_to_subgroup, validate_dir_no_symlinks,
-    validate_rule_pattern,
+    group_matches_filter, group_repo_dir, is_delegated_to_subgroup, path_to_slash_string,
+    validate_dir_no_symlinks, validate_rule_pattern,
 };
 use crate::config::state::{SyncedFileRecord, TMP_FILE_PREFIX};
 use crate::crypto::vault::{
@@ -128,7 +128,7 @@ pub(super) fn plan_repo_tidy_ops(
                 !e.path()
                     .strip_prefix(&scan_group_repo_dir)
                     .is_ok_and(|rel| {
-                        is_delegated_to_subgroup(&rel.to_string_lossy(), &delegated_subpaths)
+                        is_delegated_to_subgroup(&path_to_slash_string(rel), &delegated_subpaths)
                     })
             })
             .filter_map(|e| e.ok())
@@ -165,7 +165,7 @@ pub(super) fn classify_repo_artifact(
     file_name: &str,
     expected_vid: Option<&str>,
 ) -> Result<Option<(RepoArtifactKind, String)>, EngineError> {
-    let rel_str = rel.to_string_lossy().to_string();
+    let rel_str = path_to_slash_string(rel);
 
     if is_full_enc_name(&rel_str) {
         return decrypt_fenc_rel(engine, path, rel, file_name, None);
@@ -219,7 +219,7 @@ fn decrypt_fenc_rel(
     let (dec_rel, _) = vault_key.decrypt_full_file(file_name, &fenc)?;
     validate_rule_pattern(&dec_rel)?;
     let eff_rel = match rel.parent() {
-        Some(p) if !p.as_os_str().is_empty() => format!("{}/{dec_rel}", p.to_string_lossy()),
+        Some(p) if !p.as_os_str().is_empty() => format!("{}/{dec_rel}", path_to_slash_string(p)),
         _ => dec_rel,
     };
     Ok(Some((RepoArtifactKind::FullEnc, eff_rel)))

@@ -25,9 +25,11 @@ impl Default for UreqGitHttp {
 }
 
 impl UreqGitHttp {
-    fn effective_url(&self, base_url: &str, mut url: String) -> String {
-        if let Some(effective_base) = &self.redirected_base {
-            url.replace_range(..base_url.len(), effective_base);
+    fn effective_url(&self, base_url: &str, url: String) -> String {
+        if let Some(effective_base) = &self.redirected_base
+            && let Some(suffix) = url.strip_prefix(base_url)
+        {
+            return format!("{effective_base}{suffix}");
         }
         url
     }
@@ -223,6 +225,20 @@ impl gix_transport::client::blocking_io::http::Http for UreqGitHttp {
     }
 }
 
+fn strip_windows_file_uri_leading_slash(path: &str) -> &str {
+    if let Some(rest) = path.strip_prefix('/') {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\')
+        {
+            return rest;
+        }
+    }
+    path
+}
+
 fn fetch_local_file_text(file_path: &str, max_bytes: usize) -> Result<String, EngineError> {
     let p = Path::new(file_path);
     if is_symlink(p) {
@@ -247,7 +263,8 @@ fn fetch_local_file_text(file_path: &str, max_bytes: usize) -> Result<String, En
 /// (or `file://` for local fixtures) within `max_bytes` using pure-Rust `ureq`.
 pub fn fetch_http_text(url: &str, max_bytes: usize) -> Result<String, EngineError> {
     let trimmed = url.trim();
-    if let Some(file_path) = trimmed.strip_prefix("file://") {
+    if let Some(stripped) = trimmed.strip_prefix("file://") {
+        let file_path = strip_windows_file_uri_leading_slash(stripped);
         return fetch_local_file_text(file_path, max_bytes);
     }
 

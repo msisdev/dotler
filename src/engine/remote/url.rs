@@ -48,6 +48,9 @@ fn split_two_segment_slug(clean: &str) -> (&str, Option<&str>) {
 }
 
 fn is_git_repo_dir(dir: &Path) -> bool {
+    if dir.as_os_str().is_empty() {
+        return false;
+    }
     dir.join(".git").exists() || (dir.join("HEAD").is_file() && dir.join("objects").is_dir())
 }
 
@@ -94,6 +97,26 @@ impl RemoteRepoUrl {
     }
 }
 
+fn is_windows_drive_path(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
+fn strip_file_uri_prefix(trimmed: &str) -> &str {
+    let Some(stripped) = trimmed.strip_prefix("file://") else {
+        return trimmed;
+    };
+    if let Some(after_slash) = stripped.strip_prefix('/')
+        && is_windows_drive_path(after_slash)
+    {
+        return after_slash;
+    }
+    stripped
+}
+
 fn parse_scheme_and_subpath(
     raw: &str,
     trimmed: &str,
@@ -118,7 +141,12 @@ fn parse_scheme_and_subpath(
         return parse_http_repo_url(trimmed);
     }
 
-    if trimmed.starts_with("file://") || trimmed.starts_with('/') || trimmed.starts_with("./") {
+    if trimmed.starts_with("file://")
+        || trimmed.starts_with('/')
+        || trimmed.starts_with("./")
+        || trimmed.starts_with(".\\")
+        || is_windows_drive_path(trimmed)
+    {
         return parse_local_repo_url(trimmed);
     }
 
@@ -203,8 +231,11 @@ fn parse_local_repo_url(trimmed: &str) -> Result<(String, Option<String>), Engin
         return Ok((format!("{left}.git"), Some(normalize_subpath(right)?)));
     }
     let has_file_scheme = trimmed.starts_with("file://");
-    let fs_str = trimmed.strip_prefix("file://").unwrap_or(trimmed);
-    let (cand_str, explicit_toml) = match fs_str.strip_suffix("/dotler.toml") {
+    let fs_str = strip_file_uri_prefix(trimmed);
+    let (cand_str, explicit_toml) = match fs_str
+        .strip_suffix("/dotler.toml")
+        .or_else(|| fs_str.strip_suffix("\\dotler.toml"))
+    {
         Some(s) => (s, true),
         None => (fs_str, false),
     };
@@ -219,7 +250,7 @@ fn parse_local_repo_url(trimmed: &str) -> Result<(String, Option<String>), Engin
                     } else {
                         anc.display().to_string()
                     };
-                    found_split = Some((repo_str, rel.to_string_lossy().to_string()));
+                    found_split = Some((repo_str, rel.to_string_lossy().replace('\\', "/")));
                 }
                 break;
             }

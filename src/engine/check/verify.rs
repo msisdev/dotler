@@ -7,8 +7,9 @@ use crate::config::path_security::resolve_with_existing_ancestors;
 use crate::config::repo::{
     GroupConfig, OsInfo, RepoConfig, SelectionMode, SelectionRule, evaluate_selection,
     find_literal_full_enc_rules, group_repo_dir, is_cwd_group_path, is_delegated_to_subgroup,
-    is_home_group_path, parse_selection_rules, rules_have_effective_full_encryption,
-    validate_dir_no_symlinks, validate_os_dir_path_with_home, validate_repo_target_disjointness,
+    is_home_group_path, parse_selection_rules, path_to_slash_string,
+    rules_have_effective_full_encryption, validate_dir_no_symlinks, validate_os_dir_path_with_home,
+    validate_repo_target_disjointness,
 };
 use crate::config::state::TMP_FILE_PREFIX;
 use crate::crypto::vault::{VaultKey, is_full_enc_name, strip_content_enc_suffix};
@@ -151,7 +152,7 @@ fn check_group_repo_files(
                 return true;
             }
             !e.path().strip_prefix(group_repo_dir).is_ok_and(|rel| {
-                is_delegated_to_subgroup(&rel.to_string_lossy(), delegated_subpaths)
+                is_delegated_to_subgroup(&path_to_slash_string(rel), delegated_subpaths)
             })
         })
         .filter_map(|e| e.ok())
@@ -166,7 +167,7 @@ fn check_group_repo_files(
         let Ok(rel) = entry.path().strip_prefix(group_repo_dir) else {
             continue;
         };
-        let rel_str = rel.to_string_lossy();
+        let rel_str = path_to_slash_string(rel);
         if has_git_component(rel) {
             continue;
         }

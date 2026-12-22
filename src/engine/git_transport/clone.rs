@@ -13,10 +13,24 @@ use super::{TempDirGuard, git_err};
 /// Pure-Rust Git shallow fetch and checkout executor backed by `gix` and `ureq`.
 pub struct GitRunner;
 
+fn strip_windows_file_uri_slash(path: &str) -> &str {
+    if let Some(rest) = path.strip_prefix('/') {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\')
+        {
+            return rest;
+        }
+    }
+    path
+}
+
 impl GitRunner {
     pub fn clone_shallow(url: &str, branch: Option<&str>, dest: &Path) -> Result<(), EngineError> {
         let local_candidate = if let Some(stripped) = url.strip_prefix("file://") {
-            Some(Path::new(stripped))
+            Some(Path::new(strip_windows_file_uri_slash(stripped)))
         } else if !url.contains("://") {
             Some(Path::new(url))
         } else {
@@ -36,7 +50,11 @@ impl GitRunner {
         file_path: &str,
         max_bytes: usize,
     ) -> Result<Vec<u8>, EngineError> {
-        let local_path = Path::new(url.strip_prefix("file://").unwrap_or(url));
+        let local_path = Path::new(
+            url.strip_prefix("file://")
+                .map(strip_windows_file_uri_slash)
+                .unwrap_or(url),
+        );
         if branch.is_none() && local_path.is_dir() {
             let direct_file = local_path.join(file_path);
             if is_symlink(&direct_file) || direct_file.is_file() {

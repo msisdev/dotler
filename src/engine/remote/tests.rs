@@ -81,3 +81,22 @@ fn parse_http_and_gitlab_urls_preserve_sourcehut_and_multilevel_subgroups() {
     );
     assert_eq!(gl_sub_explicit_git.subpath.as_deref(), Some("nested"));
 }
+
+#[test]
+fn test_parse_url_supports_windows_drive_paths_and_file_uris() {
+    let win_backslash = parse_url(r"C:\Users\alice\dotfiles").unwrap();
+    assert_eq!(win_backslash.clone_url, r"C:\Users\alice\dotfiles");
+    assert_eq!(win_backslash.subpath, None);
+
+    let win_forward = parse_url("C:/Users/alice/dotfiles").unwrap();
+    assert_eq!(win_forward.clone_url, "C:/Users/alice/dotfiles");
+    assert_eq!(win_forward.subpath, None);
+
+    let win_explicit_toml = parse_url(r"C:\Users\alice\dotfiles\dotler.toml").unwrap();
+    assert_eq!(win_explicit_toml.clone_url, r"C:\Users\alice\dotfiles");
+    assert_eq!(win_explicit_toml.subpath.as_deref(), Some(""));
+
+    let win_file_uri = parse_url("file:///C:/Users/alice/dotfiles").unwrap();
+    assert_eq!(win_file_uri.clone_url, "file:///C:/Users/alice/dotfiles");
+    assert_eq!(win_file_uri.subpath, None);
+}

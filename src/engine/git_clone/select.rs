@@ -137,7 +137,7 @@ fn collect_group_preview(
             .strip_prefix(&g_dir)
             .unwrap_or(entry.path())
             .to_string_lossy()
-            .to_string();
+            .replace('\\', "/");
         let is_enc = is_encrypted_repo_extension(entry.path());
         let size = fs::metadata(entry.path()).map(|m| m.len()).unwrap_or(0);
         preview_entries.push(PlanPreviewEntry {
@@ -145,7 +145,7 @@ fn collect_group_preview(
             os_path: PathBuf::from(format!(
                 "{}/{}/{}",
                 ctx.url.raw,
-                remote_rel_dir.to_string_lossy(),
+                remote_rel_dir.to_string_lossy().replace('\\', "/"),
                 rel
             )),
             os_action: PlanActionKind::Okay,

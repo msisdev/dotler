@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::path_security::resolve_with_existing_ancestors;
 use crate::config::repo::{
     GroupConfig, group_matches_filter, group_repo_dir, is_cwd_group_path, is_delegated_to_subgroup,
-    parse_selection_rules, validate_repo_target_disjointness,
+    parse_selection_rules, path_to_slash_string, validate_repo_target_disjointness,
 };
 use crate::config::state::DotlerLockGuard;
 use crate::core::context::CoreContext;
@@ -233,7 +233,7 @@ fn gather_group_candidates(
     collect_repo_and_db_candidates(plan_ctx, cwd_scope, &mut candidates, &mut misplaced_rels)?;
     for misplaced_target in misplaced_ancestor_targets {
         if let Ok(rel) = misplaced_target.strip_prefix(plan_ctx.target_base_path) {
-            let rel_str = rel.to_string_lossy().to_string();
+            let rel_str = path_to_slash_string(rel);
             if !rel_str.is_empty()
                 && !is_delegated_to_subgroup(&rel_str, plan_ctx.delegated_subpaths)
             {

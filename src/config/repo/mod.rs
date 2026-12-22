@@ -25,7 +25,7 @@ pub use crate::config::template::{render_home_template, unrender_home_template};
 use hierarchy::validate_group_segment;
 pub use hierarchy::{
     group_matches_filter, group_repo_dir, group_repo_rel_path, is_delegated_to_subgroup,
-    is_sub_group_name, split_group_root_and_subpath,
+    is_sub_group_name, path_to_slash_string, split_group_root_and_subpath,
 };
 pub use vault_section::{
     format_vault_root_keys, insert_vault_root_keys, update_vault_manifest_section,

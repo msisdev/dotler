@@ -59,6 +59,14 @@ pub(super) fn resolve_install_target_base(
     ))
 }
 
+fn override_rel_to_posix(rel: &Path) -> String {
+    if std::path::MAIN_SEPARATOR == '\\' {
+        rel.to_string_lossy().replace('\\', "/")
+    } else {
+        rel.to_string_lossy().into_owned()
+    }
+}
+
 fn resolve_override_target_base(
     override_path: &Path,
     home: &Path,
@@ -81,7 +89,8 @@ fn resolve_override_target_base(
         return Ok((home.to_path_buf(), home.to_path_buf()));
     }
     if let Ok(rel) = override_path.strip_prefix(home) {
-        let check_path = format!("~/{}", rel.to_string_lossy().trim_start_matches('/'));
+        let rel_slash = override_rel_to_posix(rel);
+        let check_path = format!("~/{}", rel_slash.trim_start_matches('/'));
         validate_path_security(&check_path)?;
         return Ok((override_path.to_path_buf(), home.to_path_buf()));
     }
@@ -90,7 +99,8 @@ fn resolve_override_target_base(
         return Ok((cwd.to_path_buf(), cwd.to_path_buf()));
     }
     if let Ok(rel) = override_path.strip_prefix(cwd) {
-        let check_path = format!("./{}", rel.to_string_lossy().trim_start_matches('/'));
+        let rel_slash = override_rel_to_posix(rel);
+        let check_path = format!("./{}", rel_slash.trim_start_matches('/'));
         validate_path_security(&check_path)?;
         return Ok((override_path.to_path_buf(), cwd.to_path_buf()));
     }

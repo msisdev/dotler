@@ -167,11 +167,22 @@ pub fn list_remote(
     branch: Option<&str>,
     _lock: &DotlerLockGuard,
 ) -> Result<RemoteRepoSummary, EngineError> {
-    let local_path = Path::new(
-        url.clone_url
-            .strip_prefix("file://")
-            .unwrap_or(&url.clone_url),
-    );
+    let local_str = match url.clone_url.strip_prefix("file://") {
+        Some(stripped) => {
+            if let Some(rest) = stripped.strip_prefix('/')
+                && rest.len() >= 3
+                && rest.as_bytes()[0].is_ascii_alphabetic()
+                && rest.as_bytes()[1] == b':'
+                && matches!(rest.as_bytes()[2], b'/' | b'\\')
+            {
+                rest
+            } else {
+                stripped
+            }
+        }
+        None => &url.clone_url,
+    };
+    let local_path = Path::new(local_str);
     let is_bare = local_path.join("HEAD").is_file()
         && local_path.join("objects").is_dir()
         && !local_path.join(".git").exists();

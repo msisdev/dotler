@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::config::local::{WalkDir, WalkEntry};
 use crate::config::path_security::resolve_with_existing_ancestors;
 use crate::config::repo::{
-    group_repo_dir, is_delegated_to_subgroup, split_group_root_and_subpath,
+    group_repo_dir, is_delegated_to_subgroup, path_to_slash_string, split_group_root_and_subpath,
     validate_dir_no_symlinks, validate_rule_pattern,
 };
 use crate::config::state::TMP_FILE_PREFIX;
@@ -118,7 +118,7 @@ fn collect_repo_candidates(
         let Ok(rel) = entry.path().strip_prefix(ctx.group_repo_dir) else {
             continue;
         };
-        let rel_str = rel.to_string_lossy().to_string();
+        let rel_str = path_to_slash_string(rel);
         let fname = entry.file_name().to_string_lossy().to_string();
 
         if is_full_enc_name(&rel_str) {
@@ -211,7 +211,7 @@ fn walk_non_delegated_repo_dir<'a>(
                 return true;
             }
             !e.path().strip_prefix(repo_dir).is_ok_and(|rel| {
-                is_delegated_to_subgroup(&rel.to_string_lossy(), delegated_subpaths)
+                is_delegated_to_subgroup(&path_to_slash_string(rel), delegated_subpaths)
             })
         })
         .filter_map(|e| e.ok())
@@ -220,7 +220,7 @@ fn walk_non_delegated_repo_dir<'a>(
 fn combine_nested_fenc_rel(repo_rel: &Path, dec_rel: String) -> (String, bool) {
     match repo_rel.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => {
-            let parent_str = parent.to_string_lossy();
+            let parent_str = path_to_slash_string(parent);
             (format!("{parent_str}/{dec_rel}"), true)
         }
         _ => (dec_rel, false),

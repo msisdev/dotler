@@ -7,7 +7,7 @@ use crate::config::local::{WalkDir, expand_tilde};
 use crate::config::path_security::resolve_with_existing_ancestors;
 use crate::config::repo::{
     SelectionMode, evaluate_selection, group_repo_dir, is_delegated_to_subgroup,
-    validate_os_dir_path_with_home,
+    path_to_slash_string, validate_os_dir_path_with_home,
 };
 use crate::config::state::TMP_FILE_PREFIX;
 use crate::engine::EngineError;
@@ -73,7 +73,7 @@ pub(super) fn collect_os_candidates(
                 return false;
             }
             !p.strip_prefix(ctx.target_base_path).is_ok_and(|rel| {
-                let rel_s = rel.to_string_lossy();
+                let rel_s = path_to_slash_string(rel);
                 is_reserved_dotler_or_git(&rel_s)
                     || is_delegated_to_subgroup(&rel_s, ctx.delegated_subpaths)
             })
@@ -90,7 +90,7 @@ pub(super) fn collect_os_candidates(
             continue;
         }
         if let Ok(rel) = entry.path().strip_prefix(ctx.target_base_path) {
-            let rel_str = rel.to_string_lossy().to_string();
+            let rel_str = path_to_slash_string(rel);
             if !is_reserved_dotler_or_git(&rel_str)
                 && !is_delegated_to_subgroup(&rel_str, ctx.delegated_subpaths)
                 && !is_repo_internal(entry.path())

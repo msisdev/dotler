@@ -41,9 +41,15 @@ pub fn group_matches_filter(group_name: &str, filter: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('.'))
 }
 
+/// Converts a relative path to a forward-slash-separated string across Unix and Windows.
+pub fn path_to_slash_string(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 /// Returns `true` if `rel_path` (relative to an ancestor group) falls inside any delegated child sub-group directory.
 pub fn is_delegated_to_subgroup(rel_path: &str, descendant_subpaths: &[String]) -> bool {
-    let clean = rel_path.trim_start_matches("./").trim_matches('/');
+    let normalized = rel_path.replace('\\', "/");
+    let clean = normalized.trim_start_matches("./").trim_matches('/');
     if clean.is_empty() {
         return false;
     }
@@ -189,7 +195,8 @@ impl RepoConfig {
         start_group: &'a str,
         rel_path: &str,
     ) -> (&'a str, String) {
-        let clean = rel_path
+        let normalized = rel_path.replace('\\', "/");
+        let clean = normalized
             .trim_start_matches("./")
             .trim_start_matches('/')
             .to_string();

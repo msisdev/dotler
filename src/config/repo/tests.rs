@@ -297,3 +297,41 @@ fn test_update_vault_manifest_handles_single_quotes_whitespace_crlf_and_comments
         RepoConfig::parse(&updated_with_hint).expect("manifest with inserted hint must parse");
     assert_eq!(parsed2.vault, Some(with_added_hint));
 }
+
+#[test]
+fn test_subgroup_delegation_and_owning_group_normalize_windows_backslashes() {
+    let content = r#"
+[vault]
+os-nux = "./notes"
+os-win = "./notes"
+files = "*"
+
+[vault.sleep]
+files = "*"
+
+[vault.problems.work]
+files = "*.md"
+"#;
+    let cfg = RepoConfig::parse(content).expect("nested hierarchy should parse");
+    let descendants = cfg.descendant_subpaths("vault");
+
+    assert!(is_delegated_to_subgroup(r"sleep\note.md", &descendants));
+    assert!(is_delegated_to_subgroup(
+        r"problems\work\todo.md",
+        &descendants
+    ));
+    assert!(!is_delegated_to_subgroup(
+        r"problems\other.md",
+        &descendants
+    ));
+
+    assert_eq!(
+        cfg.resolve_owning_group("vault", r"sleep\note.md"),
+        ("vault.sleep", "note.md".to_string())
+    );
+    assert_eq!(
+        cfg.resolve_owning_group("vault", r"problems\work\deep\item.md"),
+        ("vault.problems.work", "deep/item.md".to_string())
+    );
+    assert_eq!(path_to_slash_string(Path::new(r"a\b\c.txt")), "a/b/c.txt");
+}

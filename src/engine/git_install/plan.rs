@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use crate::config::local::{WalkDir, resolve_home_for_config_path};
 use crate::config::repo::{
     OsInfo, RepoConfig, group_repo_dir, is_delegated_to_subgroup, is_symlink,
-    parse_selection_rules, render_home_template, validate_os_dir_path_with_home,
-    validate_os_target_path_with_home,
+    parse_selection_rules, path_to_slash_string, render_home_template,
+    validate_os_dir_path_with_home, validate_os_target_path_with_home,
 };
 use crate::engine::EngineError;
 use crate::engine::observer::{PlanActionKind, PlanDirection, PlanPreviewEntry};
@@ -113,9 +113,9 @@ fn collect_group_install_files(
     let delegated_subpaths = ctx.repo_config.descendant_subpaths(g_name);
 
     for entry in WalkDir::new(&group_dir).min_depth(1).filter_entry(|e| {
-        !e.path()
-            .strip_prefix(&group_dir)
-            .is_ok_and(|rel| is_delegated_to_subgroup(&rel.to_string_lossy(), &delegated_subpaths))
+        !e.path().strip_prefix(&group_dir).is_ok_and(|rel| {
+            is_delegated_to_subgroup(&path_to_slash_string(rel), &delegated_subpaths)
+        })
     }) {
         let entry = entry?;
         if entry.file_type().is_symlink() || is_symlink(entry.path()) {
@@ -127,12 +127,7 @@ fn collect_group_install_files(
         if entry.file_type().is_dir() {
             continue;
         }
-        let rel_path_str = entry
-            .path()
-            .strip_prefix(&group_dir)
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
+        let rel_path_str = path_to_slash_string(entry.path().strip_prefix(&group_dir).unwrap());
         let file_name = entry.file_name().to_string_lossy();
         let Some(decoded) = decode_install_entry(
             entry.path(),

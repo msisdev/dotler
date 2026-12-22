@@ -75,8 +75,10 @@ fn test_handle_vault_ls_and_existing_vault_init_keyring_registration() {
         .insert("my-life-vault".to_string(), "~/my-life-vault".to_string());
 
     let orig_home = std::env::var_os("HOME");
+    let orig_userprofile = std::env::var_os("USERPROFILE");
     unsafe {
         std::env::set_var("HOME", &home_dir);
+        std::env::set_var("USERPROFILE", &home_dir);
     }
     local_cfg
         .save_atomic(&dotler_cfg_dir.join("config.toml"))
@@ -90,7 +92,6 @@ fn test_handle_vault_ls_and_existing_vault_init_keyring_registration() {
         device: None,
         repo: repo.map(str::to_string),
         dry_run: false,
-        verbose: false,
         command: cmd,
     };
 
@@ -187,6 +188,19 @@ fn test_handle_vault_ls_and_existing_vault_init_keyring_registration() {
         unsafe {
             std::env::set_var("HOME", h);
         }
+    } else {
+        unsafe {
+            std::env::remove_var("HOME");
+        }
+    }
+    if let Some(u) = orig_userprofile {
+        unsafe {
+            std::env::set_var("USERPROFILE", u);
+        }
+    } else {
+        unsafe {
+            std::env::remove_var("USERPROFILE");
+        }
     }
 }
 
@@ -251,8 +265,10 @@ fn test_vault_commands_respect_use_keyring_false_and_recover_ignores_env_pass() 
         .insert("main".to_string(), "~/my-dots".to_string());
 
     let orig_home = std::env::var_os("HOME");
+    let orig_userprofile = std::env::var_os("USERPROFILE");
     unsafe {
         std::env::set_var("HOME", &home_dir);
+        std::env::set_var("USERPROFILE", &home_dir);
     }
     local_cfg
         .save_atomic(&dotler_cfg_dir.join("config.toml"))
@@ -276,7 +292,6 @@ fn test_vault_commands_respect_use_keyring_false_and_recover_ignores_env_pass() 
         device: None,
         repo: Some("main".to_string()),
         dry_run: false,
-        verbose: false,
         command: cmd,
     };
 
@@ -400,6 +415,19 @@ fn test_vault_commands_respect_use_keyring_false_and_recover_ignores_env_pass() 
     if let Some(h) = orig_home {
         unsafe {
             std::env::set_var("HOME", h);
+        }
+    } else {
+        unsafe {
+            std::env::remove_var("HOME");
+        }
+    }
+    if let Some(u) = orig_userprofile {
+        unsafe {
+            std::env::set_var("USERPROFILE", u);
+        }
+    } else {
+        unsafe {
+            std::env::remove_var("USERPROFILE");
         }
     }
 }

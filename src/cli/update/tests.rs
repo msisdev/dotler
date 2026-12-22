@@ -171,3 +171,53 @@ fn test_replace_executable_atomically_cleans_temp_file_on_failure() {
     }
     assert!(defused_tmp.is_file());
 }
+
+#[test]
+fn test_compare_semver_and_no_downgrade_when_local_is_newer() {
+    use std::cmp::Ordering;
+
+    assert_eq!(compare_semver("1.0.0", "1.0.0"), Some(Ordering::Equal));
+    assert_eq!(compare_semver("0.10.0", "0.9.9"), Some(Ordering::Greater));
+    assert_eq!(compare_semver("0.9.9", "0.10.0"), Some(Ordering::Less));
+    assert_eq!(
+        compare_semver("1.0.0", "1.0.0-rc.1"),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        compare_semver("1.0.0-rc.1", "1.0.0-rc.2"),
+        Some(Ordering::Less)
+    );
+    assert_eq!(compare_semver("v1.2.3", "1.2.3"), Some(Ordering::Equal));
+    assert_eq!(compare_semver("not-semver", "1.0.0"), None);
+
+    let ctx_newer_local = UpdateContext {
+        current_version: "1.0.0".to_string(),
+        exe_path: PathBuf::from("/home/alice/.local/bin/dotler"),
+        install_method: InstallMethod::Standalone,
+        repo: DEFAULT_GITHUB_REPO.to_string(),
+        base_url_override: None,
+        release_meta: ReleaseMetadata {
+            version: "0.9.5".to_string(),
+            homebrew_core_available: false,
+        },
+        upgrade_cmd: None,
+    };
+
+    // Unpinned update treats newer local build as up_to_date (never downgrades).
+    let report = check_update_preconditions(&ctx_newer_local, &UpdateArgs::default(), false, false)
+        .unwrap()
+        .expect("newer local build should report up_to_date");
+    assert_eq!(report.status, "up_to_date");
+
+    // Explicit --version pin still proceeds (requires confirmation when non-interactive).
+    let pinned_args = UpdateArgs {
+        version: Some("0.9.5".to_string()),
+        yes: true,
+        ..Default::default()
+    };
+    assert!(
+        check_update_preconditions(&ctx_newer_local, &pinned_args, false, false)
+            .unwrap()
+            .is_none()
+    );
+}

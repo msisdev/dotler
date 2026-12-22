@@ -22,7 +22,8 @@ pub use crate::cli::channel::{
 };
 pub use install::replace_executable_atomically;
 pub use release::{
-    normalize_version, parse_release_metadata, resolve_target_release, verify_sha256_checksum,
+    compare_semver, normalize_version, parse_release_metadata, resolve_target_release,
+    verify_sha256_checksum,
 };
 
 use install::extract_binary_from_archive;
@@ -97,19 +98,27 @@ fn check_update_preconditions(
     is_interactive: bool,
     json_mode: bool,
 ) -> Result<Option<UpdateReport>, EngineError> {
-    let is_same_version = ctx.current_version == ctx.release_meta.version;
+    let is_up_to_date = if args.version.is_some() {
+        ctx.current_version == ctx.release_meta.version
+    } else {
+        match compare_semver(&ctx.current_version, &ctx.release_meta.version) {
+            Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal) => true,
+            Some(std::cmp::Ordering::Less) => false,
+            None => ctx.current_version == ctx.release_meta.version,
+        }
+    };
     let needs_brew_core_migration = matches!(ctx.install_method, InstallMethod::HomebrewTap)
         && ctx.release_meta.homebrew_core_available;
 
     if args.check {
-        let status = if is_same_version && !needs_brew_core_migration {
+        let status = if is_up_to_date && !needs_brew_core_migration {
             "up_to_date"
         } else {
             "update_available"
         };
         return Ok(Some(ctx.report(status, true, ctx.upgrade_cmd.clone())));
     }
-    if is_same_version && !needs_brew_core_migration && !args.force {
+    if is_up_to_date && !needs_brew_core_migration && !args.force {
         return Ok(Some(ctx.report(
             "up_to_date",
             false,

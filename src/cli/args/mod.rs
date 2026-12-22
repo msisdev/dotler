@@ -58,14 +58,6 @@ pub struct Cli {
     )]
     pub dry_run: bool,
 
-    #[arg(
-        short = 'v',
-        long = "verbose",
-        global = true,
-        help = "Enable verbose output"
-    )]
-    pub verbose: bool,
-
     #[command(subcommand)]
     pub command: Command,
 }
@@ -108,7 +100,7 @@ pub enum Command {
     /// Start stdio JSON-RPC 2.0 Model Context Protocol server
     Mcp(McpArgs),
 
-    /// Check for updates or update repository
+    /// Check for updates or update the dotler binary
     Update(UpdateArgs),
 }
 

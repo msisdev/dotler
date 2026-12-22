@@ -1,8 +1,10 @@
 //! Release metadata resolution, asset download, and SHA-256 checksum verification.
 
+use std::cmp::Ordering;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
+use std::time::Duration;
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -96,8 +98,72 @@ pub fn parse_release_metadata(body: &str) -> Result<ReleaseMetadata, EngineError
     }
 }
 
+/// Compares two bare SemVer strings (`MAJOR.MINOR.PATCH[-prerelease]`).
+/// Returns `None` if either string does not start with numeric `MAJOR.MINOR[.PATCH]`.
+pub fn compare_semver(a: &str, b: &str) -> Option<Ordering> {
+    fn parse_core(v: &str) -> Option<([u64; 3], Option<&str>)> {
+        let trimmed = v.trim();
+        let bare = trimmed
+            .strip_prefix('v')
+            .or_else(|| trimmed.strip_prefix('V'))
+            .unwrap_or(trimmed);
+        let without_build = bare.split_once('+').map_or(bare, |(head, _)| head);
+        let (core, pre) = match without_build.split_once('-') {
+            Some((c, p)) => (c, Some(p)),
+            None => (without_build, None),
+        };
+        let mut nums = [0u64; 3];
+        let mut count = 0usize;
+        for part in core.split('.') {
+            if count >= 3 {
+                return None;
+            }
+            nums[count] = part.parse().ok()?;
+            count += 1;
+        }
+        if count < 2 {
+            return None;
+        }
+        Some((nums, pre))
+    }
+
+    let (a_nums, a_pre) = parse_core(a)?;
+    let (b_nums, b_pre) = parse_core(b)?;
+    match a_nums.cmp(&b_nums) {
+        Ordering::Equal => match (a_pre, b_pre) {
+            (None, None) => Some(Ordering::Equal),
+            (None, Some(_)) => Some(Ordering::Greater),
+            (Some(_), None) => Some(Ordering::Less),
+            (Some(ap), Some(bp)) => Some(ap.cmp(bp)),
+        },
+        ord => Some(ord),
+    }
+}
+
+fn build_update_http_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into()
+}
+
+fn strip_windows_file_uri_leading_slash(path: &str) -> &str {
+    if let Some(rest) = path.strip_prefix('/') {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\')
+        {
+            return rest;
+        }
+    }
+    path
+}
+
 fn fetch_bytes_from_source(source: &str) -> Result<Vec<u8>, EngineError> {
-    if let Some(file_path) = source.strip_prefix("file://") {
+    if let Some(stripped) = source.strip_prefix("file://") {
+        let file_path = strip_windows_file_uri_leading_slash(stripped);
         return fs::read(file_path).map_err(|e| {
             update_err(format!(
                 "Failed to read release asset from '{file_path}': {e}"
@@ -109,7 +175,9 @@ fn fetch_bytes_from_source(source: &str) -> Result<Vec<u8>, EngineError> {
             .map_err(|e| update_err(format!("Failed to read release asset from '{source}': {e}")));
     }
 
-    let mut response = ureq::get(source)
+    let agent = build_update_http_agent();
+    let mut response = agent
+        .get(source)
         .header(
             "User-Agent",
             &format!("dotler/{}", env!("CARGO_PKG_VERSION")),
@@ -169,7 +237,9 @@ pub fn resolve_target_release(
     }
 
     let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let mut response = ureq::get(&api_url)
+    let agent = build_update_http_agent();
+    let mut response = agent
+        .get(&api_url)
         .header(
             "User-Agent",
             &format!("dotler/{}", env!("CARGO_PKG_VERSION")),

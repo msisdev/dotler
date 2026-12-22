@@ -79,7 +79,6 @@ fn test_git_clone_rejects_global_device_override_with_hint() {
         device: Some("laptop".to_string()),
         repo: None,
         dry_run: true,
-        verbose: false,
         command: Command::Git {
             command: GitCommand::Clone(GitCloneArgs {
                 url: "gh:alice/dots".to_string(),

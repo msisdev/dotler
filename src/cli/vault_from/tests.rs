@@ -69,8 +69,10 @@ fn test_handle_vault_from_rekeys_existing_enc_files_with_distinct_passphrases() 
         .insert("dst".to_string(), "~/repo_dst".to_string());
 
     let orig_home = std::env::var_os("HOME");
+    let orig_userprofile = std::env::var_os("USERPROFILE");
     unsafe {
         std::env::set_var("HOME", &home_dir);
+        std::env::set_var("USERPROFILE", &home_dir);
     }
     local_cfg
         .save_atomic(&dotler_cfg_dir.join("config.toml"))
@@ -94,7 +96,6 @@ fn test_handle_vault_from_rekeys_existing_enc_files_with_distinct_passphrases() 
         device: None,
         repo: Some("dst".to_string()),
         dry_run: false,
-        verbose: false,
         command: Command::Vault {
             command: VaultCommand::From {
                 command: from_cmd.clone(),
@@ -137,6 +138,19 @@ fn test_handle_vault_from_rekeys_existing_enc_files_with_distinct_passphrases() 
         unsafe {
             std::env::set_var("HOME", h);
         }
+    } else {
+        unsafe {
+            std::env::remove_var("HOME");
+        }
+    }
+    if let Some(u) = orig_userprofile {
+        unsafe {
+            std::env::set_var("USERPROFILE", u);
+        }
+    } else {
+        unsafe {
+            std::env::remove_var("USERPROFILE");
+        }
     }
 }
 
@@ -178,8 +192,10 @@ fn test_vault_from_auto_verifies_os_keyring_without_confirm_prompt() {
         .insert("dst".to_string(), "~/repo_dst".to_string());
 
     let orig_home = std::env::var_os("HOME");
+    let orig_userprofile = std::env::var_os("USERPROFILE");
     unsafe {
         std::env::set_var("HOME", &home_dir);
+        std::env::set_var("USERPROFILE", &home_dir);
     }
     local_cfg
         .save_atomic(&dotler_cfg_dir.join("config.toml"))
@@ -197,7 +213,6 @@ fn test_vault_from_auto_verifies_os_keyring_without_confirm_prompt() {
         device: None,
         repo: Some("dst".to_string()),
         dry_run: false,
-        verbose: false,
         command: Command::Vault {
             command: VaultCommand::From {
                 command: from_cmd.clone(),
@@ -277,6 +292,19 @@ fn test_vault_from_auto_verifies_os_keyring_without_confirm_prompt() {
         unsafe {
             std::env::set_var("HOME", h);
         }
+    } else {
+        unsafe {
+            std::env::remove_var("HOME");
+        }
+    }
+    if let Some(u) = orig_userprofile {
+        unsafe {
+            std::env::set_var("USERPROFILE", u);
+        }
+    } else {
+        unsafe {
+            std::env::remove_var("USERPROFILE");
+        }
     }
 }
 
@@ -334,8 +362,10 @@ fn test_handle_vault_from_with_use_keyring_false_rekeys_without_touching_keyring
         .insert("dst".to_string(), "~/repo_dst".to_string());
 
     let orig_home = std::env::var_os("HOME");
+    let orig_userprofile = std::env::var_os("USERPROFILE");
     unsafe {
         std::env::set_var("HOME", &home_dir);
+        std::env::set_var("USERPROFILE", &home_dir);
     }
     local_cfg
         .save_atomic(&dotler_cfg_dir.join("config.toml"))
@@ -356,7 +386,6 @@ fn test_handle_vault_from_with_use_keyring_false_rekeys_without_touching_keyring
         device: None,
         repo: Some("dst".to_string()),
         dry_run: false,
-        verbose: false,
         command: Command::Vault {
             command: VaultCommand::From {
                 command: from_cmd.clone(),
@@ -413,6 +442,19 @@ fn test_handle_vault_from_with_use_keyring_false_rekeys_without_touching_keyring
     if let Some(h) = orig_home {
         unsafe {
             std::env::set_var("HOME", h);
+        }
+    } else {
+        unsafe {
+            std::env::remove_var("HOME");
+        }
+    }
+    if let Some(u) = orig_userprofile {
+        unsafe {
+            std::env::set_var("USERPROFILE", u);
+        }
+    } else {
+        unsafe {
+            std::env::remove_var("USERPROFILE");
         }
     }
 }
@@ -472,8 +514,10 @@ fn test_handle_vault_from_rekeys_nested_subgroups_once_and_migrates_legacy_enc()
     .unwrap();
 
     let orig_home = std::env::var_os("HOME");
+    let orig_userprofile = std::env::var_os("USERPROFILE");
     unsafe {
         std::env::set_var("HOME", &home_dir);
+        std::env::set_var("USERPROFILE", &home_dir);
     }
 
     // Seed a stale `<vault_id>` keyring slot to verify self-healing on `vault from`.
@@ -495,7 +539,6 @@ fn test_handle_vault_from_rekeys_nested_subgroups_once_and_migrates_legacy_enc()
         device: None,
         repo: Some("dst".to_string()),
         dry_run: false,
-        verbose: false,
         command: Command::Vault {
             command: VaultCommand::From {
                 command: from_cmd.clone(),
@@ -558,6 +601,19 @@ fn test_handle_vault_from_rekeys_nested_subgroups_once_and_migrates_legacy_enc()
     if let Some(h) = orig_home {
         unsafe {
             std::env::set_var("HOME", h);
+        }
+    } else {
+        unsafe {
+            std::env::remove_var("HOME");
+        }
+    }
+    if let Some(u) = orig_userprofile {
+        unsafe {
+            std::env::set_var("USERPROFILE", u);
+        }
+    } else {
+        unsafe {
+            std::env::remove_var("USERPROFILE");
         }
     }
 }

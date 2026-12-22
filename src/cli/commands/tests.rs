@@ -5,24 +5,34 @@ use std::fs;
 use std::path::Path;
 
 struct HomeEnvGuard {
-    prev: Option<OsString>,
+    prev_home: Option<OsString>,
+    prev_userprofile: Option<OsString>,
 }
 
 impl HomeEnvGuard {
     fn set(path: &Path) -> Self {
-        let prev = std::env::var_os("HOME");
+        let prev_home = std::env::var_os("HOME");
+        let prev_userprofile = std::env::var_os("USERPROFILE");
         unsafe {
             std::env::set_var("HOME", path);
+            std::env::set_var("USERPROFILE", path);
         }
-        Self { prev }
+        Self {
+            prev_home,
+            prev_userprofile,
+        }
     }
 }
 
 impl Drop for HomeEnvGuard {
     fn drop(&mut self) {
-        match &self.prev {
+        match &self.prev_home {
             Some(v) => unsafe { std::env::set_var("HOME", v) },
             None => unsafe { std::env::remove_var("HOME") },
+        }
+        match &self.prev_userprofile {
+            Some(v) => unsafe { std::env::set_var("USERPROFILE", v) },
+            None => unsafe { std::env::remove_var("USERPROFILE") },
         }
     }
 }
@@ -33,7 +43,6 @@ fn make_cli(command: Command, json: bool, dry_run: bool) -> Cli {
         device: None,
         repo: None,
         dry_run,
-        verbose: false,
         command,
     }
 }

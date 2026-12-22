@@ -1,6 +1,5 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
-import starlightThemeBlack from 'starlight-theme-black';
 
 export default defineConfig({
   site: 'https://msisdev.github.io',
@@ -21,17 +20,9 @@ export default defineConfig({
         baseUrl: 'https://github.com/msisdev/dotler/edit/main/site/',
       },
       customCss: ['./src/styles/custom.css'],
-      plugins: [
-        starlightThemeBlack({
-          navLinks: [
-            { label: 'Docs', slug: 'getting-started/overview' },
-            { label: 'Guides', slug: 'guides/configuration' },
-            { label: 'Vault', slug: 'vault/encryption' },
-            { label: 'AI & MCP', slug: 'ai/overview' },
-            { label: 'CLI', slug: 'reference/cli' },
-          ],
-        }),
-      ],
+      components: {
+        PageTitle: './src/components/PageTitle.astro',
+      },
       sidebar: [
         {
           label: 'Getting Started',

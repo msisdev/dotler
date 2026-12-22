@@ -34,34 +34,29 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Guides',
+          label: 'How AI Works with dotler',
           items: [
-            { slug: 'guides/configuration' },
-            { slug: 'guides/selection-and-templates' },
-            { slug: 'guides/sync-and-tidy' },
-            { slug: 'guides/git-sharing' },
+            { slug: 'ai/how-ai-works' },
+            { slug: 'ai/keeping-secrets-safe' },
+            { slug: 'ai/using-mcp' },
           ],
         },
         {
-          label: 'Vault & Encryption',
+          label: 'What dotler Can Do',
           items: [
-            { slug: 'vault/encryption' },
-            { slug: 'vault/keyring-and-sharing' },
-            { slug: 'vault/rotation-and-recovery' },
+            { slug: 'capabilities/managing-dotfiles' },
+            { slug: 'capabilities/encrypting-files' },
+            { slug: 'capabilities/sharing-with-git' },
           ],
         },
         {
-          label: 'AI & Automation',
+          label: 'Specification',
           items: [
-            { slug: 'ai/overview' },
-            { slug: 'ai/mcp-server' },
-          ],
-        },
-        {
-          label: 'Reference',
-          items: [
-            { slug: 'reference/cli' },
-            { slug: 'reference/env-and-exit-codes' },
+            { slug: 'spec/dotler-toml' },
+            { slug: 'spec/config-and-state' },
+            { slug: 'spec/vault' },
+            { slug: 'spec/cli' },
+            { slug: 'spec/mcp-and-json' },
           ],
         },
       ],

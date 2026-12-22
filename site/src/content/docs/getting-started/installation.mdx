@@ -94,7 +94,7 @@ Install from source with `cargo install dotler`.
 
 `dotler` stores machine-local state under `~/.config/dotler/`. Each file is created only when a write operation needs it:
 
-- `config.toml`: Registered repository paths, `default_devices`, `default_repo`, and `use_keyring` (created on `dotler init` or `dotler git clone`). See [Configuration](/dotler/guides/configuration/#machine-local-configuration-configdotlerconfigtoml).
+- `config.toml`: Registered repository paths, `default_devices`, `default_repo`, and `use_keyring` (created on `dotler init` or `dotler git clone`). See [`config.toml` & Local Files](/dotler/spec/config-and-state/).
 - `state.db`: SQLite (`WAL`) database tracking synced files (`import` / `export` / `tidy`) and remote installations (`git install`).
 - `backups/`: Snapshots of existing OS files saved before `dotler git install` overwrites them.
 - `dotler.lock`: Process lock file used to serialize concurrent CLI and MCP operations.

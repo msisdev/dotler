@@ -31,7 +31,7 @@ files = """
 - `dotler export` copies dotfiles from the repository back to your system as regular files (no symlinks).
 - `dotler status` and `dotler tidy` track file hashes in a local SQLite ledger (`~/.config/dotler/state.db`) to catch conflicts and clean up orphans.
 
-See [Configuration](/dotler/guides/configuration/) and [Syncing, Status & Tidy](/dotler/guides/sync-and-tidy/).
+See [Managing Dotfiles](/dotler/capabilities/managing-dotfiles/) and [`dotler.toml` Spec](/dotler/spec/dotler-toml/).
 
 ### Selective encryption & templates
 
@@ -56,7 +56,7 @@ tokens/* enc=full
 - Mark UTF-8 text files with `tpl` for reversible `{{ $HOME }}` home-path substitution across machines.
 - `dotler import` and `dotler export` encrypt and decrypt matching files automatically.
 
-See [File Encryption](/dotler/vault/encryption/).
+See [Encrypting Files](/dotler/capabilities/encrypting-files/).
 
 ### Git sharing
 
@@ -66,7 +66,7 @@ See [File Encryption](/dotler/vault/encryption/).
 - `dotler git install` deploys remote dotfiles directly to your OS paths with automatic backups (`dotler git uninstall` restores them).
 - Works without a `git` CLI binary installed.
 
-See [Git & Remote Sharing](/dotler/guides/git-sharing/).
+See [Sharing with Git](/dotler/capabilities/sharing-with-git/).
 
 ### AI & MCP tooling
 
@@ -75,7 +75,7 @@ See [Git & Remote Sharing](/dotler/guides/git-sharing/).
 - Every command supports `--json` and `--dry-run` with predictable exit codes (`0`–`4`).
 - `dotler mcp` runs a built-in `stdio` Model Context Protocol server without exposing vault secrets.
 
-See [AI Agent Workflow](/dotler/ai/overview/) and [MCP Server](/dotler/ai/mcp-server/).
+See [How AI Learns dotler](/dotler/ai/how-ai-works/) and [Using MCP](/dotler/ai/using-mcp/).
 
 ---
 

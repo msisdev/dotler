@@ -75,7 +75,7 @@ See [Sharing with Git](/dotler/capabilities/sharing-with-git/).
 - Every command supports `--json` and `--dry-run` with predictable exit codes (`0`–`4`).
 - `dotler mcp` runs a built-in `stdio` Model Context Protocol server without exposing vault secrets.
 
-See [How AI Learns dotler](/dotler/ai/how-ai-works/) and [Using MCP](/dotler/ai/using-mcp/).
+See [How AI Learns dotler](/dotler/ai/how-ai-works/) and [Keeping Secrets Safe](/dotler/ai/keeping-secrets-safe/).
 
 ---
 

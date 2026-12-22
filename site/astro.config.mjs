@@ -38,7 +38,6 @@ export default defineConfig({
           items: [
             { slug: 'ai/how-ai-works' },
             { slug: 'ai/keeping-secrets-safe' },
-            { slug: 'ai/using-mcp' },
           ],
         },
         {

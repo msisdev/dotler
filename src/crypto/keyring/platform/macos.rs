@@ -3,7 +3,7 @@ use zeroize::Zeroize;
 use crate::crypto::SecretString;
 use crate::crypto::keyring::{KEYRING_DEFAULT_USER, KEYRING_SERVICE_NAME, KeyringError};
 
-pub(super) fn get_password(account: &str) -> Result<Option<SecretString>, KeyringError> {
+pub fn get_password(account: &str) -> Result<Option<SecretString>, KeyringError> {
     let mut out = std::process::Command::new("/usr/bin/security")
         .args([
             "find-generic-password",
@@ -31,7 +31,7 @@ pub(super) fn get_password(account: &str) -> Result<Option<SecretString>, Keyrin
     }
 }
 
-pub(super) fn set_password(account: &str, secret: &str) -> Result<(), KeyringError> {
+pub fn set_password(account: &str, secret: &str) -> Result<(), KeyringError> {
     let out = std::process::Command::new("/usr/bin/security")
         .args([
             "add-generic-password",
@@ -54,7 +54,7 @@ pub(super) fn set_password(account: &str, secret: &str) -> Result<(), KeyringErr
     }
 }
 
-pub(super) fn delete_password(account: &str) -> Result<(), KeyringError> {
+pub fn delete_password(account: &str) -> Result<(), KeyringError> {
     let _ = std::process::Command::new("/usr/bin/security")
         .args([
             "delete-generic-password",
@@ -68,7 +68,7 @@ pub(super) fn delete_password(account: &str) -> Result<(), KeyringError> {
     Ok(())
 }
 
-pub(super) fn delete_all_passwords(vault_ids: &[String]) -> Result<(), KeyringError> {
+pub fn delete_all_passwords(vault_ids: &[String]) -> Result<(), KeyringError> {
     delete_password(KEYRING_DEFAULT_USER)?;
     for vid in vault_ids {
         let trimmed = vid.trim();

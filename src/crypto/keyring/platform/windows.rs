@@ -51,7 +51,7 @@ fn target_name(account: &str) -> Vec<u16> {
     to_wide(&format!("{account}.{KEYRING_SERVICE_NAME}"))
 }
 
-pub(super) fn get_password(account: &str) -> Result<Option<SecretString>, KeyringError> {
+pub fn get_password(account: &str) -> Result<Option<SecretString>, KeyringError> {
     let target = target_name(account);
     let mut cred_ptr: *mut CredentialW = std::ptr::null_mut();
     let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred_ptr) };
@@ -75,7 +75,7 @@ pub(super) fn get_password(account: &str) -> Result<Option<SecretString>, Keyrin
     Ok(Some(SecretString::new(pass)))
 }
 
-pub(super) fn set_password(account: &str, secret: &str) -> Result<(), KeyringError> {
+pub fn set_password(account: &str, secret: &str) -> Result<(), KeyringError> {
     let mut target = target_name(account);
     let mut user = to_wide(account);
     let mut blob = Zeroizing::new(secret.as_bytes().to_vec());
@@ -103,7 +103,7 @@ pub(super) fn set_password(account: &str, secret: &str) -> Result<(), KeyringErr
     }
 }
 
-pub(super) fn delete_password(account: &str) -> Result<(), KeyringError> {
+pub fn delete_password(account: &str) -> Result<(), KeyringError> {
     let target = target_name(account);
     unsafe {
         let _ = CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0);
@@ -111,7 +111,7 @@ pub(super) fn delete_password(account: &str) -> Result<(), KeyringError> {
     Ok(())
 }
 
-pub(super) fn delete_all_passwords(vault_ids: &[String]) -> Result<(), KeyringError> {
+pub fn delete_all_passwords(vault_ids: &[String]) -> Result<(), KeyringError> {
     delete_password(KEYRING_DEFAULT_USER)?;
     for vid in vault_ids {
         let trimmed = vid.trim();

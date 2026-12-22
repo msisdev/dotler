@@ -60,9 +60,15 @@ pub(super) fn get_password(account: &str) -> Result<Option<SecretString>, Keyrin
     }
     let pass = unsafe {
         let cred = &*cred_ptr;
-        let slice =
-            std::slice::from_raw_parts(cred.credential_blob, cred.credential_blob_size as usize);
-        let s = String::from_utf8_lossy(slice).into_owned();
+        let s = if cred.credential_blob.is_null() || cred.credential_blob_size == 0 {
+            String::new()
+        } else {
+            let slice = std::slice::from_raw_parts(
+                cred.credential_blob,
+                cred.credential_blob_size as usize,
+            );
+            String::from_utf8_lossy(slice).into_owned()
+        };
         CredFree(cred_ptr.cast());
         s
     };
@@ -125,12 +131,14 @@ fn delete_all_matching() -> Result<(), KeyringError> {
         return Ok(());
     }
     unsafe {
-        let slice = std::slice::from_raw_parts(creds, count as usize);
-        for &cred_ptr in slice {
-            if !cred_ptr.is_null() {
-                let cred = &*cred_ptr;
-                if !cred.target_name.is_null() {
-                    let _ = CredDeleteW(cred.target_name, CRED_TYPE_GENERIC, 0);
+        if count > 0 {
+            let slice = std::slice::from_raw_parts(creds, count as usize);
+            for &cred_ptr in slice {
+                if !cred_ptr.is_null() {
+                    let cred = &*cred_ptr;
+                    if !cred.target_name.is_null() {
+                        let _ = CredDeleteW(cred.target_name, CRED_TYPE_GENERIC, 0);
+                    }
                 }
             }
         }

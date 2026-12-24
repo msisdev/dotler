@@ -44,29 +44,37 @@ fn helper_headless_dbus_absent_process() {
         // When mock is disabled on headless systems lacking D-Bus / Secret Service daemon,
         // OsKeyring::get() must return Ok(None) without panicking or hanging.
         let get_res = OsKeyring::get();
-        match get_res {
-            Ok(None) => {}
+        let has_live_keyring_entry = match get_res {
+            Ok(None) => false,
             Ok(Some(_)) => {
-                // In case a live desktop session daemon is running on test host,
-                // Ok(Some) is also a valid Ok response, but it must not be an Err or panic.
+                // In case a live desktop session daemon or OS credential store already holds a
+                // real entry on the test host, Ok(Some) is also a valid Ok response.
+                true
             }
             Err(e) => {
                 eprintln!("Unexpected failure in headless get: {:?}", e);
                 std::process::exit(1);
             }
-        }
+        };
 
         // Resolving with stdin pipe in headless environment must succeed immediately
         let resolve_res = OsKeyring::resolve(false, Some("headless-pipe-secret\n"));
         match resolve_res {
             Ok(resolved) => {
-                if resolved.source != PassphraseSource::StdinPipe {
-                    eprintln!("Expected StdinPipe source, got: {:?}", resolved.source);
-                    std::process::exit(2);
-                }
-                if resolved.secret.expose_secret() != "headless-pipe-secret" {
-                    eprintln!("Password content mismatch");
-                    std::process::exit(3);
+                if has_live_keyring_entry {
+                    if resolved.source != PassphraseSource::OsKeyring {
+                        eprintln!("Expected OsKeyring source, got: {:?}", resolved.source);
+                        std::process::exit(2);
+                    }
+                } else {
+                    if resolved.source != PassphraseSource::StdinPipe {
+                        eprintln!("Expected StdinPipe source, got: {:?}", resolved.source);
+                        std::process::exit(2);
+                    }
+                    if resolved.secret.expose_secret() != "headless-pipe-secret" {
+                        eprintln!("Password content mismatch");
+                        std::process::exit(3);
+                    }
                 }
             }
             Err(e) => {
@@ -275,6 +283,7 @@ fn test_empirical_concurrency_32_threads_mixed_data_integrity() {
 // 2. Headless Execution Tests
 #[test]
 fn test_empirical_headless_execution_fallback_when_dbus_absent() {
+    let _guard = TestKeyringLock::acquire();
     let binary = current_test_binary();
     let mut cmd = Command::new(&binary);
     cmd.arg("helper_headless_dbus_absent_process")
@@ -476,6 +485,7 @@ fn helper_headless_malformed_dbus_process() {
 
 #[test]
 fn test_empirical_headless_malformed_dbus_socket_address() {
+    let _guard = TestKeyringLock::acquire();
     let binary = current_test_binary();
     let mut cmd = Command::new(&binary);
     cmd.arg("helper_headless_malformed_dbus_process")

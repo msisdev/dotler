@@ -13,7 +13,7 @@ Point `dotler` at GitHub, GitLab, Codeberg, SourceHut, Bitbucket, or any HTTPS G
 
 - **Look first**: Inspect a remote repo's groups, target paths, and vault status without writing anything to disk.
 - **Selective clone**: Clone an entire repo, or pick only the groups you want and rename them locally.
-- **Cross-vault cloning**: When cloning encrypted groups into a local repo with a different vault, `dotler` re-encrypts them under your local vault key in memory.
+- **Cross-vault cloning**: Pass `-r <repo>` when cloning encrypted groups to re-encrypt them in memory under that local repo's vault key and save the result into a new cloned directory.
 
 ## Try configs with automatic backup
 

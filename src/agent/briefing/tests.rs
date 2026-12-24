@@ -90,3 +90,19 @@ fn test_environment_snapshot_capture() {
     assert_eq!(snap.registered_repos.len(), 1);
     assert!(!snap.keyring_ready);
 }
+
+#[test]
+fn test_render_briefing_deduplicates_matching_os_keys() {
+    let cfg = LocalConfig::default();
+
+    let mac_briefing = render_briefing(&cfg, &OsInfo::new("mac", "mac"), false);
+    assert!(mac_briefing.contains("- Matching OS Keys: `os-mac`\n"));
+    assert!(!mac_briefing.contains("`os-mac`, `os-mac`"));
+
+    let win_briefing = render_briefing(&cfg, &OsInfo::new("win", "win"), false);
+    assert!(win_briefing.contains("- Matching OS Keys: `os-win`\n"));
+    assert!(!win_briefing.contains("`os-win`, `os-win`"));
+
+    let linux_briefing = render_briefing(&cfg, &OsInfo::new("ubuntu", "nux"), false);
+    assert!(linux_briefing.contains("- Matching OS Keys: `os-ubuntu`, `os-nux`\n"));
+}

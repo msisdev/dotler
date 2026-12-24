@@ -63,10 +63,17 @@ pub fn render_briefing(
     out.push_str(&format!("- OS Family: `{}`\n", snapshot.os_family));
     if let Some(ref distro) = snapshot.os_distro {
         out.push_str(&format!("- OS Distro: `{}`\n", distro));
-        out.push_str(&format!(
-            "- Matching OS Keys: `os-{}`, `os-{}`\n",
-            distro, snapshot.os_family
-        ));
+        if distro != &snapshot.os_family {
+            out.push_str(&format!(
+                "- Matching OS Keys: `os-{}`, `os-{}`\n",
+                distro, snapshot.os_family
+            ));
+        } else {
+            out.push_str(&format!(
+                "- Matching OS Keys: `os-{}`\n",
+                snapshot.os_family
+            ));
+        }
     } else {
         out.push_str(&format!(
             "- Matching OS Keys: `os-{}`\n",

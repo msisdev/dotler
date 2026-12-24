@@ -69,7 +69,7 @@ Single-line JSON on `stdout`, zero ANSI escape sequences.
 | `DOTLER_PASSPHRASE` | Vault & sync commands | Vault passphrase (Tier 2 fallback) |
 | `DOTLER_LIBC` | `update`, `install.sh` | `musl` *(default)* or `gnu` |
 | `DOTLER_REPO` | `update`, `install.sh`, `install.ps1` | `owner/name` *(default: `msisdev/dotler`)* |
-| `DOTLER_RELEASE_BASE_URL` | `update`, `install.sh`, `install.ps1` | `http(s)://` or `file://` mirror base URL |
+| `DOTLER_RELEASE_BASE_URL` | `update`, `install.sh`, `install.ps1` | `http(s)://` mirror base URL (`file://` also supported by `dotler update`; installer scripts ignore `DOTLER_VERSION` when set) |
 | `DOTLER_INSTALL_DIR` | `install.sh`, `install.ps1` | Target binary dir *(default: `~/.local/bin`)* |
 | `DOTLER_VERSION` | `install.sh`, `install.ps1` | Release tag *(default: `latest`)* |
 

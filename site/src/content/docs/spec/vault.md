@@ -34,9 +34,11 @@ Legacy `.enc` / `.fenc` files matching `vault_id` migrate automatically on `dotl
 
 **Vault & initialization commands** (`init`, `vault init`, `vault from`, `vault rotate`, `vault recover`):
 
-- When `--password-stdin` is passed, `stdin` is checked first (ahead of OS keyring and env).
-- `vault init`, `vault from`, and `init` (existing-vault registration) resolve in order: `--password-stdin` → `DOTLER_PASSPHRASE` → OS keyring (`<vault_id>` slot on `vault from`; `<vault_id>` / `default` on `vault init`) → interactive TTY prompt.
-- `vault rotate recovery` checks `--password-stdin` first; otherwise OS keyring (`<vault_id>` → `default`) → `DOTLER_PASSPHRASE` → interactive TTY prompt.
+- `vault init` (new vault): `--password-stdin` → `DOTLER_PASSPHRASE` → OS keyring (`default` slot) → interactive TTY prompt.
+- `init` (existing-vault registration), `vault init` (existing vault), and `vault from`: `--password-stdin` → `DOTLER_PASSPHRASE` → OS keyring (`<vault_id>` slot only) → interactive TTY prompt.
+- `vault rotate password` & `vault rotate key`: current passphrase resolves via OS keyring (`<vault_id>` → `default`) → `DOTLER_PASSPHRASE` → TTY prompt (never `--password-stdin`); new passphrase reads `--password-stdin` when passed (no keyring/env fallback) or TTY prompt.
+- `vault rotate recovery`: `--password-stdin` first; otherwise OS keyring (`<vault_id>` → `default`) → `DOTLER_PASSPHRASE` → TTY prompt.
+- `vault recover`: new passphrase reads `--password-stdin` when passed (no keyring/env fallback) or TTY prompt.
 
 ## OS keyring backends & slots
 

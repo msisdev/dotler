@@ -96,7 +96,7 @@ Violations exit with code `3`:
 - Forbidden constructs: `..`, `\`, `$VAR`, `%VAR%`, `.git`, `~/.config/dotler`.
 - Boundary: resolved paths and OS symlinks must stay inside `~` (for `~` groups) or `cwd` (for `.` groups).
 - Repo symlinks: forbidden inside `<repo>`.
-- Storage overlap: target paths in `.` groups cannot overlap `<repo>/dotler.toml` or `<repo>/<group>/`.
+- Storage overlap: target paths cannot overlap `<repo>/dotler.toml` or `<repo>/<group>/`.
 
 Cross-group file collisions exit with code `2`:
 

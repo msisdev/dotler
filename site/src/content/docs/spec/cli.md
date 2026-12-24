@@ -112,4 +112,4 @@ Accepted by `dotler git <ls|clone|install>` and `dotler vault from git`:
 | SourceHut | `srht:` | `sourcehut:` | `srht:~user/dots` | `https://git.sr.ht/~user/dots` |
 | Bitbucket | `bb:` | `bitbucket:` | `bb:user/dots` | `https://bitbucket.org/user/dots.git` |
 
-Also accepted: `https://`, `http://`, `file://`, local Git paths, and `/<subpath>` suffix for subdirectory manifests.
+Also accepted: `https://`, `http://`, `file://`, and local Git paths. For subdirectory manifests, append `/<subpath>` on two-segment hosts (`gh:`/`github:`, `cb:`/`codeberg:`, `srht:`/`sourcehut:`, `bb:`/`bitbucket:` and their HTTPS hosts), or `.git/<subpath>` on `gl:`/`gitlab:` and custom multi-segment HTTPS hosts.

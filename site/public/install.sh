@@ -7,7 +7,8 @@
 #   DOTLER_INSTALL_DIR  Target directory for the binary (default: ~/.local/bin)
 #   DOTLER_VERSION      Release tag to install, e.g. v0.1.0 (default: latest)
 #   DOTLER_LIBC         Linux C library target: musl (default) or gnu
-#   DOTLER_REPO         GitHub repository owner/name (default: msisdev/dotler)
+#   DOTLER_REPO              GitHub repository owner/name (default: msisdev/dotler)
+#   DOTLER_RELEASE_BASE_URL  Custom release mirror base URL override
 
 set -eu
 

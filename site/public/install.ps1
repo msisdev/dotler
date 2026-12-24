@@ -5,7 +5,8 @@
 # Environment variables:
 #   $env:DOTLER_INSTALL_DIR  Target directory for dotler.exe (default: $HOME\.local\bin)
 #   $env:DOTLER_VERSION      Release tag to install, e.g. v0.1.0 (default: latest)
-#   $env:DOTLER_REPO         GitHub repository owner/name (default: msisdev/dotler)
+#   $env:DOTLER_REPO              GitHub repository owner/name (default: msisdev/dotler)
+#   $env:DOTLER_RELEASE_BASE_URL  Custom release mirror base URL override
 
 $ErrorActionPreference = 'Stop'
 

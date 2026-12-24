@@ -72,7 +72,7 @@ See [Sharing with Git](/dotler/capabilities/sharing-with-git/).
 
 - `dotler ai` prints a one-shot briefing of your environment, active OS keys, and `dotler.toml` syntax.
 - `dotler init` embeds a short AI hint comment in `dotler.toml`.
-- Every command supports `--json` and `--dry-run` with predictable exit codes (`0`–`4`).
+- Commands support `--json` (and `--dry-run` on sync, remote Git, and `update` operations) with predictable exit codes (`0`–`4`).
 - `dotler mcp` runs a built-in `stdio` Model Context Protocol server without exposing vault secrets.
 
 See [How AI Learns dotler](/dotler/ai/how-ai-works/) and [Keeping Secrets Safe](/dotler/ai/keeping-secrets-safe/).

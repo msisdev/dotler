@@ -24,11 +24,19 @@ Legacy `.enc` / `.fenc` files matching `vault_id` migrate automatically on `dotl
 
 ## Passphrase lookup order
 
+**Sync & inspect commands** (`status`, `import`, `export`, `tidy`, `git clone`, `git install` — do not accept `--password-stdin`):
+
 | Tier | Source | Condition |
 | :--- | :--- | :--- |
 | 1 | OS keyring (`<vault_id>` slot, then `default`) | `use_keyring = true` |
-| 2 | `--password-stdin` or `DOTLER_PASSPHRASE` | Non-empty stdin / env |
+| 2 | `DOTLER_PASSPHRASE` | Non-empty env |
 | 3 | Interactive `*`-masked TTY prompt | Interactive terminal (else exit code `4`) |
+
+**Vault & initialization commands** (`init`, `vault init`, `vault from`, `vault rotate`, `vault recover`):
+
+- When `--password-stdin` is passed, `stdin` is checked first (ahead of OS keyring and env).
+- `vault init`, `vault from`, and `init` (existing-vault registration) resolve in order: `--password-stdin` → `DOTLER_PASSPHRASE` → OS keyring (`<vault_id>` slot on `vault from`; `<vault_id>` / `default` on `vault init`) → interactive TTY prompt.
+- `vault rotate recovery` checks `--password-stdin` first; otherwise OS keyring (`<vault_id>` → `default`) → `DOTLER_PASSPHRASE` → interactive TTY prompt.
 
 ## OS keyring backends & slots
 
@@ -55,7 +63,7 @@ Legacy `.enc` / `.fenc` files matching `vault_id` migrate automatically on `dotl
 
 ## `vault from` payload schemas
 
-`vault from url` parses TOML first, then JSON. `vault_id` is optional (derived after verifying `password_slot`). `[<group>]` tables are ignored.
+`vault from <file|git|url>` parses TOML first, then JSON. `vault_id` is optional (derived after verifying `password_slot`). `[<group>]` tables are ignored.
 
 ### Minimal JSON
 

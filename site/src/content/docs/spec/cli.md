@@ -9,10 +9,10 @@ Valid before or after any subcommand:
 
 | Flag | Effect |
 | :--- | :--- |
-| `-j`, `--json` | ANSI-free single-line JSON on `stdout`; disables prompts |
+| `-j`, `--json` | ANSI-free single-line JSON on `stdout`; disables prompts (ignored by `mcp`) |
 | `-d`, `--device <DEVICE>` | Tier 1 device override (rejected on `dotler git clone`) |
 | `-r`, `--repo <LABEL>` | Registered repo label override |
-| `--dry-run` | Simulate without disk or `state.db` writes |
+| `--dry-run` | Simulate without disk or `state.db` writes (`import`, `export`, `tidy`, `git clone/install/uninstall`, and `update`; ignored by `init`, `vault`, and `mcp`) |
 | `-h`, `--help` | Print help |
 | `-V`, `--version` | Print version |
 

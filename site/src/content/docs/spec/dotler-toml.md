@@ -31,7 +31,7 @@ description: Specification for repository manifest dotler.toml.
 
 Resolution order (first match wins; unmatched group is skipped):
 
-1. **Tier 1 (Device)**: `-d` / `--device <name>`, else `default_devices` in `~/.config/dotler/config.toml` in order. Any key except `files`, `vault`, and `os-*` is valid.
+1. **Tier 1 (Device)**: `-d` / `--device <name>` (prepended first when passed), followed by `default_devices` in `~/.config/dotler/config.toml` in order. Any non-empty key without whitespace, `/`, or `\`—other than `files`, `vault`, and `os-*`—is valid.
 2. **Tier 2 (OS / Distro)**: Detected OS or `/etc/os-release` `ID`.
 3. **Tier 3 (OS Family)**: Broad OS family fallback.
 

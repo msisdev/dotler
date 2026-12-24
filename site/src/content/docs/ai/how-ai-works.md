@@ -15,6 +15,7 @@ Every `dotler.toml` created by `dotler init` starts with a short banner:
 #   / _` |/ _ \| __| |/ _ \ '__|   https://msisdev.github.io/dotler/
 #  | (_| | (_) | |_| |  __/ |      AI Hint: Run 'dotler ai'
 #   \__,_|\___/ \__|_|\___|_|
+# ──────────────────────────────────────────────────────────────────
 ```
 
 When an AI opens your dotfiles repo, it sees that comment first and runs `dotler ai`. `dotler init` prints the same hint when you set up a repo.

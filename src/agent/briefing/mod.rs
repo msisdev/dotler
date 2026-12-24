@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::config::local::LocalConfig;
-use crate::config::repo::OsInfo;
+use crate::config::repo::{OsInfo, RECOGNIZED_OS_KEYS};
 
 pub use guide::{
     DEFAULT_DOTLER_TOML, DOTLER_TOML_AI_HINT, INIT_AI_HINT, OFFICIAL_MANUAL_URL,
@@ -63,10 +63,11 @@ pub fn render_briefing(
     out.push_str(&format!("- OS Family: `{}`\n", snapshot.os_family));
     if let Some(ref distro) = snapshot.os_distro {
         out.push_str(&format!("- OS Distro: `{}`\n", distro));
-        if distro != &snapshot.os_family {
+        let distro_key = format!("os-{distro}");
+        if distro != &snapshot.os_family && RECOGNIZED_OS_KEYS.contains(&distro_key.as_str()) {
             out.push_str(&format!(
-                "- Matching OS Keys: `os-{}`, `os-{}`\n",
-                distro, snapshot.os_family
+                "- Matching OS Keys: `{}`, `os-{}`\n",
+                distro_key, snapshot.os_family
             ));
         } else {
             out.push_str(&format!(

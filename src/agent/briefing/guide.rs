@@ -22,7 +22,7 @@ pub const INIT_AI_HINT: &str = "Run 'dotler ai' for AI context.";
 /// Shared static operational guide embedded in `dotler ai` (`render_briefing`).
 pub const SHARED_OPERATIONAL_GUIDE: &str = r#"## 2. Group Layout & Selection Rules (dotler.toml)
 - Docs: https://msisdev.github.io/dotler/
-- Path Prefixes: Group paths must start with `~` / `~/` (home) or `.` / `./` (current dir). No `..`, `\`, `$VAR`, `%VAR%`, `.git`, or `~/.config/dotler`. In `.` groups, target paths cannot overlap `<repo>/dotler.toml` or `<repo>/<group>/`.
+- Path Prefixes: Group paths must start with `~` / `~/` (home) or `.` / `./` (current dir). No `..`, `\`, `$VAR`, `%VAR%`, `.git`, or `~/.config/dotler`. Target paths cannot overlap `<repo>/dotler.toml` or `<repo>/<group>/`.
 - Path Cascade (first match wins; unmatched groups are skipped):
   1. Custom device (`-d` / `default_devices` in `~/.config/dotler/config.toml`)
   2. Specific OS/distro: `os-arch`, `os-debian`, `os-ubuntu`, `os-fedora`, `os-nixos`, `os-alpine`, `os-freebsd`, `os-openbsd`
@@ -87,7 +87,7 @@ Follow the 5-step execution loop:
 5. Apply changes: `dotler import --json` or `dotler export --json`
 
 - Global & Sync Flags: `-j`/`--json`, `-d <device>`, `-r <repo>`, `--dry-run`, `-y`/`--yes` (non-TTY without `--json`), `-f`/`--force` (overwrite conflicts), `-a`/`--all`, `--skip-encrypted` (plaintext-only without unlocking vault; plaintext-only groups skip unlock automatically).
-- Remote Git (`git` binary not required): `dotler git ls <url> [-b <branch>]`, `dotler git clone <url> [group[:alias]...]`, `dotler git install <url> <groups...> [--path <dir>]`, `dotler git uninstall [groups...]`. Prefixes: `gh:`/`github:`, `gl:`/`gitlab:`, `cb:`/`codeberg:`, `srht:`/`sourcehut:`, `bb:`/`bitbucket:`, HTTPS URLs, and `/<subpath>`.
+- Remote Git (`git` binary not required): `dotler git ls <url> [-b <branch>]`, `dotler git clone <url> [group[:alias]...]`, `dotler git install <url> <groups...> [--path <dir>]`, `dotler git uninstall [groups...]`. Prefixes: `gh:`/`github:`, `gl:`/`gitlab:`, `cb:`/`codeberg:`, `srht:`/`sourcehut:`, `bb:`/`bitbucket:`, HTTPS URLs; subdirectory manifests use `/<subpath>` on `gh:`/`cb:`/`srht:`/`bb:` or `.git/<subpath>` on `gl:`/custom HTTPS.
 - Exit Codes: `0` ok, `1` sync conflict or format mismatch (run `tidy`), `2` config/args/IO error, `3` security blocked, `4` auth/lock error.
 - MCP Equivalent Tools (`cwd` supported on repo/vault tools; `skip_encrypted` on `status`/`import`/`export`/`tidy`):
   - `dotler_briefing`: this briefing and environment snapshot

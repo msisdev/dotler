@@ -105,4 +105,14 @@ fn test_render_briefing_deduplicates_matching_os_keys() {
 
     let linux_briefing = render_briefing(&cfg, &OsInfo::new("ubuntu", "nux"), false);
     assert!(linux_briefing.contains("- Matching OS Keys: `os-ubuntu`, `os-nux`\n"));
+
+    let pop_briefing = render_briefing(&cfg, &OsInfo::new("pop", "nux"), false);
+    assert!(pop_briefing.contains("- OS Distro: `pop`\n"));
+    assert!(pop_briefing.contains("- Matching OS Keys: `os-nux`\n"));
+    assert!(!pop_briefing.contains("`os-pop`"));
+
+    let netbsd_briefing = render_briefing(&cfg, &OsInfo::new("netbsd", "bsd"), false);
+    assert!(netbsd_briefing.contains("- OS Distro: `netbsd`\n"));
+    assert!(netbsd_briefing.contains("- Matching OS Keys: `os-bsd`\n"));
+    assert!(!netbsd_briefing.contains("`os-netbsd`"));
 }

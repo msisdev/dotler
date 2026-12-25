@@ -91,35 +91,39 @@ jobs:
           HOME="$work_dir/home" "$bin" ai >/dev/null
 
           if [ "$(uname -s)" = "Darwin" ]; then
-            kc="$work_dir/dotler-ci.keychain-db"
+            kc="$HOME/Library/Keychains/dotler-ci-$$.keychain-db"
+            smoke_dots="$HOME/dotler-ci-dots-$$"
+            smoke_cfg="$HOME/.config/dotler-ci-demo-$$"
+            mkdir -p "$smoke_dots" "$smoke_cfg"
+            trap 'security delete-keychain "$kc" 2>/dev/null || true; rm -rf "$smoke_dots" "$smoke_cfg" "$HOME/.config/dotler" "$work_dir"; kill "${srv_pid:-0}" 2>/dev/null || true' EXIT
+
             security create-keychain -p "ci-kc-pass" "$kc"
             security set-keychain-settings -lut 1800 "$kc"
             security unlock-keychain -p "ci-kc-pass" "$kc"
             security list-keychains -d user -s "$kc"
             security default-keychain -d user -s "$kc"
 
-            cd "$work_dir/home/dots"
-            HOME="$work_dir/home" "$bin" init --json
-            printf '비밀번호-mac-🔑\n' | HOME="$work_dir/home" "$bin" vault init --password-stdin --json
-            vault_ls="$(HOME="$work_dir/home" "$bin" vault ls --json)"
+            cd "$smoke_dots"
+            "$bin" init --json
+            printf '비밀번호-mac-🔑\n' | "$bin" vault init --password-stdin --json
+            vault_ls="$("$bin" vault ls --json)"
             echo "$vault_ls" | grep -q '"keyring_status":"vault_slot"'
 
-            printf 'home=%s/bin\n' "$work_dir/home" > "$work_dir/home/.config/demo/app.conf"
-            printf 'token=secret-mac\n' > "$work_dir/home/.config/demo/secret.txt"
-            cat <<'EOF' >> dotler.toml
+            printf 'home=%s/bin\n' "$HOME" > "$smoke_cfg/app.conf"
+            printf 'token=secret-mac\n' > "$smoke_cfg/secret.txt"
+            cat <<EOF >> dotler.toml
 
           [demo]
-          os-mac = "~/.config/demo"
+          os-mac = "~/.config/dotler-ci-demo-$$"
           files = """
           app.conf tpl
           secret.txt enc=full
           """
           EOF
-            HOME="$work_dir/home" "$bin" import -y --json
-            rm -rf "$work_dir/home/.config/demo"
-            HOME="$work_dir/home" "$bin" export -y --json
-            grep -q "token=secret-mac" "$work_dir/home/.config/demo/secret.txt"
-            security delete-keychain "$kc"
+            "$bin" import -y --json
+            rm -rf "$smoke_cfg"
+            "$bin" export -y --json
+            grep -q "token=secret-mac" "$smoke_cfg/secret.txt"
           fi
 
       - name: Installer & Live Keyring Smoke Test (Windows)

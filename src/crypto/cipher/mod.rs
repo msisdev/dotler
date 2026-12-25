@@ -6,6 +6,8 @@ mod tests;
 
 use crate::crypto::vault::{VaultError, bytes_to_hex};
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use self::base64::{base64_decode, base64_encode};
 pub use self::envelope::{EncryptedFile, FullEncryptedFile};
 pub use self::slot::{VAULT_SLOT_LEN, VaultSlot};
 

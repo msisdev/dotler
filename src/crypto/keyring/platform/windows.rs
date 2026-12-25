@@ -146,3 +146,26 @@ fn delete_all_matching() -> Result<(), KeyringError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{delete_password, get_password, set_password};
+    use crate::crypto::ExposeSecret;
+
+    #[test]
+    fn test_windows_credential_manager_unicode_roundtrip() {
+        let account = format!("ci-win-unicode-{}", std::process::id());
+        let secret = "비밀번호-🔑-p@ss!";
+        set_password(&account, secret).expect("CredWriteW must store Unicode secret");
+        let loaded = get_password(&account)
+            .expect("CredReadW must succeed")
+            .expect("stored credential must be present");
+        assert_eq!(loaded.expose_secret(), secret);
+        delete_password(&account).expect("CredDeleteW must succeed");
+        assert!(
+            get_password(&account)
+                .expect("post-delete CredReadW must succeed")
+                .is_none()
+        );
+    }
+}

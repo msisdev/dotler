@@ -21,17 +21,13 @@ pub fn get_password(account: &str) -> Result<Option<SecretString>, KeyringError>
     }
     let mut pass = String::from_utf8_lossy(&out.stdout).into_owned();
     out.stdout.zeroize();
-    let trimmed_len = pass.trim_end_matches(['\r', '\n']).len();
-    pass.truncate(trimmed_len);
-    if pass.is_empty() {
-        pass.zeroize();
-        Ok(None)
-    } else {
-        Ok(Some(SecretString::new(pass)))
-    }
+    let decoded = super::decode_macos_secret(&pass);
+    pass.zeroize();
+    Ok(decoded)
 }
 
 pub fn set_password(account: &str, secret: &str) -> Result<(), KeyringError> {
+    let encoded = super::encode_macos_secret(secret);
     let out = std::process::Command::new("/usr/bin/security")
         .args([
             "add-generic-password",
@@ -41,7 +37,7 @@ pub fn set_password(account: &str, secret: &str) -> Result<(), KeyringError> {
             "-a",
             account,
             "-w",
-            secret,
+            encoded.as_str(),
         ])
         .output()
         .map_err(|e| KeyringError::BackendError(e.to_string()))?;

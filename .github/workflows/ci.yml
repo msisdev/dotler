@@ -97,7 +97,6 @@ jobs:
             security unlock-keychain -p "ci-kc-pass" "$kc"
             security list-keychains -d user -s "$kc"
             security default-keychain -d user -s "$kc"
-            security set-key-partition-list -S apple-tool:,apple: -s -k "ci-kc-pass" "$kc" >/dev/null
 
             cd "$work_dir/home/dots"
             HOME="$work_dir/home" "$bin" init --json

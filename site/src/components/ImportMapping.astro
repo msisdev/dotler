@@ -1,0 +1,394 @@
+---
+interface MappingRow {
+  source: string;
+  sourceNote: string;
+  rule: string;
+  ruleKind: 'tpl' | 'enc' | 'full' | 'ignored';
+  dest: string;
+  destNote: string;
+  fullDestTitle?: string;
+}
+
+const rows: MappingRow[] = [
+  {
+    source: 'config.yml',
+    sourceNote: 'contains /home/alice/bin',
+    rule: 'tpl',
+    ruleKind: 'tpl',
+    dest: 'config.yml',
+    destNote: '/home/alice → {{ $HOME }}',
+  },
+  {
+    source: 'hosts.yml',
+    sourceNote: 'auth token',
+    rule: 'enc',
+    ruleKind: 'enc',
+    dest: 'hosts.yml.dotler.enc',
+    destNote: 'content encrypted',
+  },
+  {
+    source: 'tokens/work.key',
+    sourceNote: 'private key',
+    rule: 'enc=full',
+    ruleKind: 'full',
+    dest: '8f3a19c2…137e.dotler.fenc',
+    destNote: 'path + content encrypted',
+    fullDestTitle: '8f3a19c2e4b07d61a5c9e02f4b8d137e.dotler.fenc',
+  },
+  {
+    source: 'debug.log',
+    sourceNote: 'not listed in dotler.toml',
+    rule: 'unmatched',
+    ruleKind: 'ignored',
+    dest: 'Ignored',
+    destNote: 'stays on system only',
+  },
+];
+---
+
+<div class="import-map not-content" role="region" aria-label="How dotler import maps files">
+  <div class="import-map-header">
+    <div class="import-map-col-label">
+      <span class="col-tag">System</span>
+      <code>~/.config/gh/</code>
+    </div>
+    <div class="import-map-col-label import-map-col-center">
+      <span class="col-tag">Rule</span>
+    </div>
+    <div class="import-map-col-label">
+      <span class="col-tag">Repository</span>
+      <code>~/dotfiles/gh/</code>
+    </div>
+  </div>
+
+  <ul class="import-map-list">
+    {
+      rows.map((row) => (
+        <li class={`import-map-row is-${row.ruleKind}`}>
+          <div class="map-node map-source">
+            <span class="node-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+                <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+              </svg>
+            </span>
+            <div class="node-text">
+              <code class="node-path">{row.source}</code>
+              <span class="node-note">{row.sourceNote}</span>
+            </div>
+          </div>
+
+          <div class="map-connector" aria-hidden="true">
+            <span class={`connector-line ${row.ruleKind === 'ignored' ? 'connector-dashed' : ''}`} />
+            <span class={`rule-pill pill-${row.ruleKind}`}>{row.rule}</span>
+            <span class="connector-tail">
+              <span class={`connector-line ${row.ruleKind === 'ignored' ? 'connector-dashed' : ''}`} />
+              {row.ruleKind === 'ignored' ? (
+                <span class="connector-stop" />
+              ) : (
+                <svg class="connector-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m9 18 6-6-6-6" />
+                </svg>
+              )}
+            </span>
+          </div>
+
+          <div class="map-node map-dest">
+            <span class={`node-icon icon-${row.ruleKind}`} aria-hidden="true">
+              {row.ruleKind === 'tpl' && (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m18 16 4-4-4-4" />
+                  <path d="m6 8-4 4 4 4" />
+                  <path d="m14.5 4-5 16" />
+                </svg>
+              )}
+              {row.ruleKind === 'enc' && (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+              )}
+              {row.ruleKind === 'full' && (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+                  <rect width="6" height="5" x="9" y="11" rx="1" />
+                  <path d="M10 11V9a2 2 0 1 1 4 0v2" />
+                </svg>
+              )}
+              {row.ruleKind === 'ignored' && (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="m4.9 4.9 14.2 14.2" />
+                </svg>
+              )}
+            </span>
+            <div class="node-text">
+              <code
+                class={`node-path dest-path-${row.ruleKind}`}
+                title={row.fullDestTitle}
+              >
+                {row.dest}
+              </code>
+              <span class="node-note">{row.destNote}</span>
+            </div>
+          </div>
+        </li>
+      ))
+    }
+  </ul>
+</div>
+
+<style>
+  .import-map {
+    margin-block: 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--card);
+    overflow: hidden;
+  }
+
+  .import-map-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 11.5rem minmax(0, 1.25fr);
+    gap: 0.75rem;
+    align-items: center;
+    padding: 0.65rem 1rem;
+    background: var(--code-background);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .import-map-col-label {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+
+  .import-map-col-center {
+    justify-content: center;
+  }
+
+  .col-tag {
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted-foreground);
+  }
+
+  .import-map-col-label code {
+    font-family: var(--sl-font-mono);
+    font-size: 0.78rem;
+    color: var(--foreground);
+    background: transparent;
+    padding: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .import-map-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .import-map-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 11.5rem minmax(0, 1.25fr);
+    gap: 0.75rem;
+    align-items: center;
+    padding: 0.85rem 1rem;
+    border-top: 1px solid var(--border);
+    transition: background-color 140ms ease;
+  }
+
+  .import-map-row:first-child {
+    border-top: none;
+  }
+
+  .import-map-row:hover {
+    background: color-mix(in oklab, var(--muted) 35%, transparent);
+  }
+
+  .import-map-row.is-ignored {
+    opacity: 0.86;
+  }
+
+  .map-node {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+
+  .node-icon {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    margin-top: 0.05rem;
+    border-radius: 0.425rem;
+    border: 1px solid var(--border);
+    background: var(--code-background);
+    color: var(--muted-foreground);
+  }
+
+  .icon-tpl {
+    color: var(--sl-color-blue-high);
+    background: color-mix(in oklab, var(--sl-color-blue) 14%, transparent);
+    border-color: color-mix(in oklab, var(--sl-color-blue) 35%, var(--border));
+  }
+
+  .icon-enc {
+    color: var(--sl-color-orange-high);
+    background: color-mix(in oklab, var(--sl-color-orange) 14%, transparent);
+    border-color: color-mix(in oklab, var(--sl-color-orange) 35%, var(--border));
+  }
+
+  .icon-full {
+    color: var(--sl-color-purple-high);
+    background: color-mix(in oklab, var(--sl-color-purple) 14%, transparent);
+    border-color: color-mix(in oklab, var(--sl-color-purple) 35%, var(--border));
+  }
+
+  .icon-ignored {
+    border-style: dashed;
+  }
+
+  .node-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+  }
+
+  .node-path {
+    font-family: var(--sl-font-mono);
+    font-size: 0.84rem;
+    font-weight: 500;
+    line-height: 1.35;
+    color: var(--foreground);
+    background: transparent;
+    padding: 0;
+    word-break: break-all;
+  }
+
+  .dest-path-ignored {
+    font-family: inherit;
+    font-style: italic;
+    color: var(--muted-foreground);
+  }
+
+  .node-note {
+    font-size: 0.78rem;
+    line-height: 1.35;
+    color: var(--muted-foreground);
+  }
+
+  .map-connector {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    width: 100%;
+    color: var(--muted-foreground);
+  }
+
+  .connector-tail {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .connector-line {
+    flex: 1 1 0;
+    height: 1px;
+    background: color-mix(in oklab, var(--muted-foreground) 42%, var(--border));
+  }
+
+  .connector-dashed {
+    background: transparent;
+    border-top: 1px dashed color-mix(in oklab, var(--muted-foreground) 42%, var(--border));
+  }
+
+  .connector-arrow {
+    flex-shrink: 0;
+    margin-left: -0.35rem;
+    color: color-mix(in oklab, var(--foreground) 55%, var(--muted-foreground));
+  }
+
+  .connector-stop {
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in oklab, var(--muted-foreground) 55%, var(--border));
+    background: var(--card);
+  }
+
+  .rule-pill {
+    flex-shrink: 0;
+    font-family: var(--sl-font-mono);
+    font-size: 0.73rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.3rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  .pill-tpl {
+    color: var(--sl-color-blue-high);
+    background: color-mix(in oklab, var(--sl-color-blue) 14%, transparent);
+    border-color: color-mix(in oklab, var(--sl-color-blue) 40%, var(--border));
+  }
+
+  .pill-enc {
+    color: var(--sl-color-orange-high);
+    background: color-mix(in oklab, var(--sl-color-orange) 14%, transparent);
+    border-color: color-mix(in oklab, var(--sl-color-orange) 40%, var(--border));
+  }
+
+  .pill-full {
+    color: var(--sl-color-purple-high);
+    background: color-mix(in oklab, var(--sl-color-purple) 14%, transparent);
+    border-color: color-mix(in oklab, var(--sl-color-purple) 40%, var(--border));
+  }
+
+  .pill-ignored {
+    color: var(--muted-foreground);
+    background: transparent;
+    border-style: dashed;
+    border-color: color-mix(in oklab, var(--muted-foreground) 48%, var(--border));
+  }
+
+  @media (max-width: 720px) {
+    .import-map-header {
+      display: none;
+    }
+
+    .import-map-row {
+      grid-template-columns: 1fr;
+      gap: 0.55rem;
+      padding: 0.9rem 1rem;
+    }
+
+    .map-connector {
+      display: flex;
+      padding-left: 2.35rem;
+      justify-content: flex-start;
+      gap: 0.4rem;
+    }
+
+    .connector-tail {
+      width: 1.5rem;
+    }
+
+    .connector-line {
+      flex: 0 0 1.25rem;
+    }
+  }
+</style>

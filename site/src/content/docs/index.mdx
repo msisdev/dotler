@@ -21,6 +21,7 @@ hero:
 
 import { Card, CardGrid, Tabs, TabItem } from '@astrojs/starlight/components';
 import { ContainerSection } from 'lucode-starlight/components';
+import ImportMapping from '../../components/ImportMapping.astro';
 
 <ContainerSection width="lg">
 
@@ -116,21 +117,16 @@ dotler import
 
 ### 4. Result in your repository
 
+<ImportMapping />
+
 ```text title="~/dotfiles/"
 ~/dotfiles/
 ├── dotler.toml
 └── gh/
-    ├── config.yml                                    # /home/alice → {{ $HOME }}
-    ├── hosts.yml.dotler.enc                          # content encrypted
-    └── 8f3a19c2e4b07d61a5c9e02f4b8d137e.dotler.fenc  # path + content encrypted
+    ├── config.yml
+    ├── hosts.yml.dotler.enc
+    └── 8f3a19c2e4b07d61a5c9e02f4b8d137e.dotler.fenc
 ```
-
-| System File (`~/.config/gh/`) | Rule | Repository Output (`~/dotfiles/gh/`) |
-| :--- | :--- | :--- |
-| `config.yml` | `config.yml tpl` | `config.yml` (home path replaced with `{{ $HOME }}`) |
-| `hosts.yml` | `hosts.yml enc` | `hosts.yml.dotler.enc` (content encrypted) |
-| `tokens/work.key` | `tokens/* enc=full` | `8f3a...137e.dotler.fenc` (path + content encrypted) |
-| `debug.log` | *(unmatched)* | Ignored |
 
 Run `dotler export` on another machine to decrypt files, expand `{{ $HOME }}`, and write regular files without symlinks.
 

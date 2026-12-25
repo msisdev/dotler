@@ -1,8 +1,11 @@
 ---
 interface MappingRow {
+  id: string;
   source: string;
   sourceNote: string;
   rule: string;
+  ruleSyntax: string;
+  ruleDescription: string;
   ruleKind: 'tpl' | 'enc' | 'full' | 'ignored';
   dest: string;
   destNote: string;
@@ -11,34 +14,50 @@ interface MappingRow {
 
 const rows: MappingRow[] = [
   {
+    id: 'tip-tpl',
     source: 'config.yml',
     sourceNote: 'contains /home/alice/bin',
     rule: 'tpl',
+    ruleSyntax: 'config.yml tpl',
+    ruleDescription:
+      'Template rule (UTF-8 text only). Replaces your OS home path with {{ $HOME }} on import, and expands it back to the target home directory on export.',
     ruleKind: 'tpl',
     dest: 'config.yml',
     destNote: '/home/alice → {{ $HOME }}',
   },
   {
+    id: 'tip-enc',
     source: 'hosts.yml',
     sourceNote: 'auth token',
     rule: 'enc',
+    ruleSyntax: 'hosts.yml enc',
+    ruleDescription:
+      'Content encryption (alias: enc=cont). Encrypts file contents with XChaCha20-Poly1305 and saves it as <rel_path>.dotler.enc while keeping the filename readable.',
     ruleKind: 'enc',
     dest: 'hosts.yml.dotler.enc',
     destNote: 'content encrypted',
   },
   {
+    id: 'tip-full',
     source: 'tokens/work.key',
     sourceNote: 'private key',
     rule: 'enc=full',
+    ruleSyntax: 'tokens/* enc=full',
+    ruleDescription:
+      'Full encryption. Encrypts both the relative path and file contents, storing a keyed BLAKE3 filename (<32-hex>.dotler.fenc) flat at the group root.',
     ruleKind: 'full',
     dest: '8f3a19c2…137e.dotler.fenc',
     destNote: 'path + content encrypted',
     fullDestTitle: '8f3a19c2e4b07d61a5c9e02f4b8d137e.dotler.fenc',
   },
   {
+    id: 'tip-ignored',
     source: 'debug.log',
     sourceNote: 'not listed in dotler.toml',
     rule: 'unmatched',
+    ruleSyntax: 'No matching rule',
+    ruleDescription:
+      'Allowlist by default. Any file not matched by a rule in files (or excluded later by !<pattern>) is skipped and never copied into the repository.',
     ruleKind: 'ignored',
     dest: 'Ignored',
     destNote: 'stays on system only',
@@ -54,6 +73,7 @@ const rows: MappingRow[] = [
     </div>
     <div class="import-map-col-label import-map-col-center">
       <span class="col-tag">Rule</span>
+      <span class="col-hint">(hover row)</span>
     </div>
     <div class="import-map-col-label">
       <span class="col-tag">Repository</span>
@@ -64,7 +84,11 @@ const rows: MappingRow[] = [
   <ul class="import-map-list">
     {
       rows.map((row) => (
-        <li class={`import-map-row is-${row.ruleKind}`}>
+        <li
+          class={`import-map-row is-${row.ruleKind}`}
+          tabindex="0"
+          aria-describedby={row.id}
+        >
           <div class="map-node map-source">
             <span class="node-icon" aria-hidden="true">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -78,10 +102,16 @@ const rows: MappingRow[] = [
             </div>
           </div>
 
-          <div class="map-connector" aria-hidden="true">
-            <span class={`connector-line ${row.ruleKind === 'ignored' ? 'connector-dashed' : ''}`} />
-            <span class={`rule-pill pill-${row.ruleKind}`}>{row.rule}</span>
-            <span class="connector-tail">
+          <div class="map-connector">
+            <span class={`connector-line ${row.ruleKind === 'ignored' ? 'connector-dashed' : ''}`} aria-hidden="true" />
+            <span class="rule-pill-wrap">
+              <span class={`rule-pill pill-${row.ruleKind}`}>{row.rule}</span>
+              <span id={row.id} role="tooltip" class={`rule-tooltip tip-${row.ruleKind}`}>
+                <code class="tooltip-syntax">{row.ruleSyntax}</code>
+                <span class="tooltip-desc">{row.ruleDescription}</span>
+              </span>
+            </span>
+            <span class="connector-tail" aria-hidden="true">
               <span class={`connector-line ${row.ruleKind === 'ignored' ? 'connector-dashed' : ''}`} />
               {row.ruleKind === 'ignored' ? (
                 <span class="connector-stop" />
@@ -144,7 +174,7 @@ const rows: MappingRow[] = [
     border: 1px solid var(--border);
     border-radius: var(--radius);
     background: var(--card);
-    overflow: hidden;
+    overflow: visible;
   }
 
   .import-map-header {
@@ -155,6 +185,7 @@ const rows: MappingRow[] = [
     padding: 0.65rem 1rem;
     background: var(--code-background);
     border-bottom: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
   }
 
   .import-map-col-label {
@@ -166,6 +197,7 @@ const rows: MappingRow[] = [
 
   .import-map-col-center {
     justify-content: center;
+    gap: 0.35rem;
   }
 
   .col-tag {
@@ -174,6 +206,12 @@ const rows: MappingRow[] = [
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--muted-foreground);
+  }
+
+  .col-hint {
+    font-size: 0.68rem;
+    color: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
+    letter-spacing: 0.01em;
   }
 
   .import-map-col-label code {
@@ -194,12 +232,14 @@ const rows: MappingRow[] = [
   }
 
   .import-map-row {
+    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 11.5rem minmax(0, 1.25fr);
     gap: 0.75rem;
     align-items: center;
     padding: 0.85rem 1rem;
     border-top: 1px solid var(--border);
+    cursor: help;
     transition: background-color 140ms ease;
   }
 
@@ -207,11 +247,25 @@ const rows: MappingRow[] = [
     border-top: none;
   }
 
-  .import-map-row:hover {
-    background: color-mix(in oklab, var(--muted) 35%, transparent);
+  .import-map-row:last-child {
+    border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
   }
 
-  .import-map-row.is-ignored {
+  .import-map-row:hover,
+  .import-map-row:focus-within {
+    background: color-mix(in oklab, var(--muted) 38%, transparent);
+    z-index: 20;
+  }
+
+  .import-map-row:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  .import-map-row.is-ignored .map-node,
+  .import-map-row.is-ignored .connector-line,
+  .import-map-row.is-ignored .connector-stop,
+  .import-map-row.is-ignored .rule-pill {
     opacity: 0.86;
   }
 
@@ -328,6 +382,13 @@ const rows: MappingRow[] = [
     background: var(--card);
   }
 
+  .rule-pill-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   .rule-pill {
     flex-shrink: 0;
     font-family: var(--sl-font-mono);
@@ -365,6 +426,85 @@ const rows: MappingRow[] = [
     border-color: color-mix(in oklab, var(--muted-foreground) 48%, var(--border));
   }
 
+  .rule-tooltip {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 0.65rem);
+    transform: translateX(-50%) translateY(4px);
+    width: max-content;
+    max-width: 22rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+    background: var(--popover-background, var(--card));
+    color: var(--popover-foreground, var(--foreground));
+    box-shadow: 0 12px 30px -10px rgb(0 0 0 / 0.45);
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    text-align: left;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    z-index: 40;
+    transition:
+      opacity 140ms ease,
+      transform 140ms ease,
+      visibility 140ms ease;
+  }
+
+  .rule-tooltip::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    width: 8px;
+    height: 8px;
+    background: var(--popover-background, var(--card));
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    transform: translate(-50%, -50%) rotate(45deg);
+  }
+
+  .import-map-row:hover .rule-tooltip,
+  .import-map-row:focus-within .rule-tooltip {
+    opacity: 1;
+    visibility: visible;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  .tooltip-syntax {
+    font-family: var(--sl-font-mono);
+    font-size: 0.76rem;
+    font-weight: 600;
+    line-height: 1.3;
+    background: transparent;
+    padding: 0;
+  }
+
+  .tip-tpl .tooltip-syntax {
+    color: var(--sl-color-blue-high);
+  }
+
+  .tip-enc .tooltip-syntax {
+    color: var(--sl-color-orange-high);
+  }
+
+  .tip-full .tooltip-syntax {
+    color: var(--sl-color-purple-high);
+  }
+
+  .tip-ignored .tooltip-syntax {
+    color: var(--foreground);
+  }
+
+  .tooltip-desc {
+    font-size: 0.78rem;
+    line-height: 1.48;
+    color: var(--muted-foreground);
+    white-space: normal;
+  }
+
   @media (max-width: 720px) {
     .import-map-header {
       display: none;
@@ -374,6 +514,10 @@ const rows: MappingRow[] = [
       grid-template-columns: 1fr;
       gap: 0.55rem;
       padding: 0.9rem 1rem;
+    }
+
+    .import-map-row:first-child {
+      border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
     }
 
     .map-connector {
@@ -389,6 +533,21 @@ const rows: MappingRow[] = [
 
     .connector-line {
       flex: 0 0 1.25rem;
+    }
+
+    .rule-tooltip {
+      left: 0;
+      transform: translateY(4px);
+      max-width: min(19rem, calc(100vw - 4.5rem));
+    }
+
+    .rule-tooltip::after {
+      left: 1.25rem;
+    }
+
+    .import-map-row:hover .rule-tooltip,
+    .import-map-row:focus-within .rule-tooltip {
+      transform: translateY(0);
     }
   }
 </style>

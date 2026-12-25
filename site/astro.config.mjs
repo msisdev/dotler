@@ -21,6 +21,13 @@ export default defineConfig({
         baseUrl: 'https://github.com/msisdev/dotler/edit/main/site/',
       },
       customCss: ['./src/styles/custom.css'],
+      head: [
+        {
+          tag: 'script',
+          content:
+            'window.StarlightThemeProvider = window.StarlightThemeProvider || { updatePickers() {} };',
+        },
+      ],
       components: {
         PageTitle: './src/components/PageTitle.astro',
       },

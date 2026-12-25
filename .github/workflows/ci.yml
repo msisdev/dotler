@@ -44,6 +44,147 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+      - name: Installer & Live Smoke Test (Linux / macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked
+          work_dir="$(mktemp -d)"
+          trap 'kill "${srv_pid:-0}" 2>/dev/null || true; rm -rf "$work_dir"' EXIT
+
+          arch_raw="$(uname -m)"
+          case "$arch_raw" in
+            x86_64|amd64) arch="x86_64" ;;
+            arm64|aarch64) arch="aarch64" ;;
+            *) echo "Unsupported arch: $arch_raw" >&2; exit 1 ;;
+          esac
+
+          if [ "$(uname -s)" = "Darwin" ]; then
+            target="${arch}-apple-darwin"
+            libc_opt="musl"
+          else
+            target="${arch}-unknown-linux-gnu"
+            libc_opt="gnu"
+          fi
+
+          archive="dotler-${target}.tar.gz"
+          mkdir -p "$work_dir/mirror" "$work_dir/bin" "$work_dir/home/dots" "$work_dir/home/.config/demo"
+          tar -czf "$work_dir/mirror/${archive}" -C target/debug dotler
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd "$work_dir/mirror" && sha256sum "${archive}" > "${archive}.sha256")
+          else
+            (cd "$work_dir/mirror" && shasum -a 256 "${archive}" > "${archive}.sha256")
+          fi
+
+          python3 -m http.server 18945 --bind 127.0.0.1 --directory "$work_dir/mirror" >/dev/null 2>&1 &
+          srv_pid=$!
+          sleep 1
+
+          DOTLER_INSTALL_DIR="$work_dir/bin" \
+          DOTLER_LIBC="$libc_opt" \
+          DOTLER_RELEASE_BASE_URL="http://127.0.0.1:18945" \
+            sh site/public/install.sh
+
+          bin="$work_dir/bin/dotler"
+          "$bin" --version
+          HOME="$work_dir/home" "$bin" ai >/dev/null
+
+          if [ "$(uname -s)" = "Darwin" ]; then
+            kc="$work_dir/dotler-ci.keychain-db"
+            security create-keychain -p "ci-kc-pass" "$kc"
+            security set-keychain-settings -lut 1800 "$kc"
+            security unlock-keychain -p "ci-kc-pass" "$kc"
+            security list-keychains -d user -s "$kc"
+            security default-keychain -d user -s "$kc"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "ci-kc-pass" "$kc" >/dev/null
+
+            cd "$work_dir/home/dots"
+            HOME="$work_dir/home" "$bin" init --json
+            printf '비밀번호-mac-🔑\n' | HOME="$work_dir/home" "$bin" vault init --password-stdin --json
+            vault_ls="$(HOME="$work_dir/home" "$bin" vault ls --json)"
+            echo "$vault_ls" | grep -q '"keyring_status":"vault_slot"'
+
+            printf 'home=%s/bin\n' "$work_dir/home" > "$work_dir/home/.config/demo/app.conf"
+            printf 'token=secret-mac\n' > "$work_dir/home/.config/demo/secret.txt"
+            cat <<'EOF' >> dotler.toml
+
+          [demo]
+          os-mac = "~/.config/demo"
+          files = """
+          app.conf tpl
+          secret.txt enc=full
+          """
+          EOF
+            HOME="$work_dir/home" "$bin" import -y --json
+            rm -rf "$work_dir/home/.config/demo"
+            HOME="$work_dir/home" "$bin" export -y --json
+            grep -q "token=secret-mac" "$work_dir/home/.config/demo/secret.txt"
+            security delete-keychain "$kc"
+          fi
+
+      - name: Installer & Live Keyring Smoke Test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          cargo build --locked
+          $WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ("dotler-ci-" + [System.Guid]::NewGuid().ToString("N"))
+          $MirrorDir = Join-Path $WorkDir "mirror"
+          $BinDir = Join-Path $WorkDir "bin"
+          $HomeDir = Join-Path $WorkDir "home"
+          New-Item -ItemType Directory -Force -Path $MirrorDir, $BinDir, (Join-Path $HomeDir "dots"), (Join-Path $HomeDir ".config\demo") | Out-Null
+
+          $Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToUpperInvariant()
+          $Target = if ($Arch -eq "ARM64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
+          $Archive = "dotler-$Target.zip"
+          $ArchivePath = Join-Path $MirrorDir $Archive
+          Compress-Archive -Path "target\debug\dotler.exe" -DestinationPath $ArchivePath -Force
+          $Hash = (Get-FileHash -Algorithm SHA256 -Path $ArchivePath).Hash.ToLowerInvariant()
+          Set-Content -Path "$ArchivePath.sha256" -Value "$Hash  $Archive" -NoNewline
+
+          $SrvProc = Start-Process -FilePath "python" -ArgumentList @("-m", "http.server", "18946", "--bind", "127.0.0.1", "--directory", $MirrorDir) -PassThru -NoNewWindow
+          Start-Sleep -Seconds 2
+          try {
+            $env:DOTLER_INSTALL_DIR = $BinDir
+            $env:DOTLER_RELEASE_BASE_URL = "http://127.0.0.1:18946"
+            & .\site\public\install.ps1
+
+            $Bin = Join-Path $BinDir "dotler.exe"
+            $env:HOME = $HomeDir
+            $env:USERPROFILE = $HomeDir
+            & $Bin --version
+            & $Bin ai | Out-Null
+
+            Push-Location (Join-Path $HomeDir "dots")
+            try {
+              & $Bin init --json | Out-Null
+              "비밀번호-win-🔑" | & $Bin vault init --password-stdin --json | Out-Null
+              $VaultLs = (& $Bin vault ls --json) -join ""
+              if ($VaultLs -notmatch '"keyring_status":"vault_slot"') {
+                throw "Expected vault_slot in Windows Credential Manager, got: $VaultLs"
+              }
+
+              Set-Content -Path (Join-Path $HomeDir ".config\demo\app.conf") -Value "home=$HomeDir/bin"
+              Set-Content -Path (Join-Path $HomeDir ".config\demo\secret.txt") -Value "token=secret-win"
+              Add-Content -Path "dotler.toml" -Value "`n[demo]`nos-win = `"~/.config/demo`"`nfiles = `"`"`"`napp.conf tpl`nsecret.txt enc=full`n`"`"`"`n"
+              & $Bin import -y --json | Out-Null
+              Remove-Item -Recurse -Force (Join-Path $HomeDir ".config\demo")
+              & $Bin export -y --json | Out-Null
+              $Restored = Get-Content -Raw (Join-Path $HomeDir ".config\demo\secret.txt")
+              if ($Restored -notmatch "token=secret-win") {
+                throw "Decrypted secret mismatch on Windows: $Restored"
+              }
+            } finally {
+              Pop-Location
+            }
+          } finally {
+            if ($SrvProc -and -not $SrvProc.HasExited) { Stop-Process -Id $SrvProc.Id -Force }
+            Remove-Item -Recurse -Force $WorkDir -ErrorAction SilentlyContinue
+          }
+
   publish-dry-run:
     name: Crates.io Publish Dry-Run (main)
     needs: test

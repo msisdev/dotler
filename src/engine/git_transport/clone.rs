@@ -204,14 +204,30 @@ fn clone_shallow_local(
     materialize_tree_to_dir(&src_repo, tree_id, dest)
 }
 
-fn clone_shallow_remote(url: &str, branch: Option<&str>, dest: &Path) -> Result<(), EngineError> {
-    fs::create_dir_all(dest)?;
-    let repo = gix::init(dest).map_err(|e| {
+/// Initializes a temporary staging repository isolated from host Git config and with reflogs
+/// disabled in memory so remote ref updates succeed even on fresh machines without `user.name`
+/// or `user.email` configured.
+fn init_staging_repo(dest: &Path) -> Result<gix::Repository, EngineError> {
+    let open_opts =
+        gix::open::Options::isolated().config_overrides(["core.logAllRefUpdates=false"]);
+    gix::ThreadSafeRepository::init_opts(
+        dest,
+        gix::create::Kind::WithWorktree,
+        gix::create::Options::default(),
+        open_opts,
+    )
+    .map(Into::into)
+    .map_err(|e| {
         git_err(
             "clone",
             format!("Failed to initialize staging repository: {e}"),
         )
-    })?;
+    })
+}
+
+fn clone_shallow_remote(url: &str, branch: Option<&str>, dest: &Path) -> Result<(), EngineError> {
+    fs::create_dir_all(dest)?;
+    let repo = init_staging_repo(dest)?;
 
     let refspec = match branch {
         Some(b) => format!("+refs/heads/{b}:refs/remotes/origin/{b}"),

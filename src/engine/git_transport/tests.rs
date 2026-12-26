@@ -279,3 +279,175 @@ fn clone_shallow_rejects_git_symlink_entries_and_fetch_file_honors_branch() {
     assert_eq!(err.error_code(), "SECURITY_BLOCKED");
     assert!(!dest.join("evil_link").exists());
 }
+
+#[test]
+fn clone_shallow_remote_http_succeeds_without_host_gitconfig_committer() {
+    use std::net::TcpListener;
+    use std::process::{Command, Stdio};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path().join("wt");
+    let bare = tmp.path().join("remote.git");
+    fs::create_dir_all(&wt).unwrap();
+
+    let run = |args: &[&str], dir: &std::path::Path| {
+        let st = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(st.success(), "git {:?} failed", args);
+    };
+
+    run(&["init", "-b", "main"], &wt);
+    run(&["config", "user.name", "Tester"], &wt);
+    run(&["config", "user.email", "test@dotler.dev"], &wt);
+    fs::write(
+        wt.join("dotler.toml"),
+        "[shell]\ndefault = \"~\"\nfiles = \"hello.conf\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(wt.join("shell")).unwrap();
+    fs::write(wt.join("shell").join("hello.conf"), "hello = true\n").unwrap();
+    run(&["add", "."], &wt);
+    run(&["commit", "-m", "initial"], &wt);
+    run(
+        &[
+            "clone",
+            "--bare",
+            wt.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+        tmp.path(),
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let bare_srv = bare.clone();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_srv = std::sync::Arc::clone(&done);
+
+    let server = std::thread::spawn(move || {
+        while !done_srv.load(std::sync::atomic::Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if done_srv.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            let mut req = Vec::new();
+            let mut buf = [0u8; 4096];
+            let mut header_end = None;
+            while header_end.is_none() {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+                header_end = req.windows(4).position(|w| w == b"\r\n\r\n");
+            }
+            let Some(end) = header_end else {
+                continue;
+            };
+            let header_str = String::from_utf8_lossy(&req[..end]).to_string();
+            let first_line = header_str.lines().next().unwrap_or("");
+            let content_len: usize = header_str
+                .lines()
+                .find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            let git_protocol = header_str.lines().find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.eq_ignore_ascii_case("git-protocol")
+                    .then(|| v.trim().to_string())
+            });
+
+            let body_start = end + 4;
+            while req.len() < body_start + content_len {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+            }
+            let req_body = &req[body_start..body_start + content_len];
+
+            let (content_type, resp_body) = if first_line.starts_with("GET ") {
+                let mut cmd = Command::new("git");
+                cmd.args([
+                    "upload-pack",
+                    "--stateless-rpc",
+                    "--advertise-refs",
+                    bare_srv.to_str().unwrap(),
+                ]);
+                if let Some(proto) = &git_protocol {
+                    cmd.env("GIT_PROTOCOL", proto);
+                }
+                let out = cmd.output().unwrap();
+                assert!(
+                    out.status.success(),
+                    "git upload-pack --advertise-refs failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let mut payload = b"001e# service=git-upload-pack\n0000".to_vec();
+                payload.extend_from_slice(&out.stdout);
+                ("application/x-git-upload-pack-advertisement", payload)
+            } else {
+                let mut cmd = Command::new("git");
+                cmd.args(["upload-pack", "--stateless-rpc", bare_srv.to_str().unwrap()])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                if let Some(proto) = &git_protocol {
+                    cmd.env("GIT_PROTOCOL", proto);
+                }
+                let mut child = cmd.spawn().unwrap();
+                child.stdin.take().unwrap().write_all(req_body).unwrap();
+                let out = child.wait_with_output().unwrap();
+                assert!(
+                    out.status.success(),
+                    "git upload-pack --stateless-rpc failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                ("application/x-git-upload-pack-result", out.stdout)
+            };
+
+            let resp_head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                resp_body.len()
+            );
+            let _ = stream.write_all(resp_head.as_bytes());
+            let _ = stream.write_all(&resp_body);
+            let _ = stream.flush();
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+        }
+    });
+
+    let http_url = format!("http://{addr}/remote.git");
+
+    // 1. Default HEAD clone without branch
+    let dest_head = tmp.path().join("cloned_head");
+    GitRunner::clone_shallow(&http_url, None, &dest_head).unwrap();
+    assert!(dest_head.join("dotler.toml").is_file());
+    assert_eq!(
+        fs::read_to_string(dest_head.join("shell").join("hello.conf")).unwrap(),
+        "hello = true\n"
+    );
+
+    // 2. Explicit branch clone
+    let dest_main = tmp.path().join("cloned_main");
+    GitRunner::clone_shallow(&http_url, Some("main"), &dest_main).unwrap();
+    assert!(dest_main.join("dotler.toml").is_file());
+    assert_eq!(
+        fs::read_to_string(dest_main.join("shell").join("hello.conf")).unwrap(),
+        "hello = true\n"
+    );
+
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(addr);
+    server.join().unwrap();
+}

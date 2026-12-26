@@ -16,7 +16,9 @@ struct TestKeyringLock<'a> {
 
 impl<'a> TestKeyringLock<'a> {
     fn acquire() -> Self {
-        let lock = GLOBAL_TEST_MUTEX.lock().unwrap();
+        let lock = GLOBAL_TEST_MUTEX
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         OsKeyring::enable_mock();
         OsKeyring::clear_mock();
         Self { _lock: lock }
@@ -462,20 +464,26 @@ fn helper_headless_malformed_dbus_process() {
             }
         }
 
-        // 2. set() without a daemon should fail with BackendError
-        let secret = SecretString::new("test-pass".to_string());
-        let set_res = OsKeyring::set(&secret);
-        match set_res {
-            Err(KeyringError::BackendError(_)) => {
-                // Expected failure when daemon is unreachable
-            }
-            Ok(()) => {
-                // Clean up if a live platform keyring backend accepted the test entry.
-                let _ = OsKeyring::delete();
-            }
-            Err(other) => {
-                eprintln!("Unexpected error type on set: {:?}", other);
-                std::process::exit(2);
+        // 2. On Linux/BSD Secret Service hosts, `DBUS_SESSION_BUS_ADDRESS` points to a
+        //    nonexistent socket so `set()` must fail with BackendError without mutating
+        //    any live user keyring. Never write/delete against the host's live macOS Keychain
+        //    or Windows Credential Manager `dotler`/`default` slot during `cargo test`.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let secret = SecretString::new("test-pass".to_string());
+            let set_res = OsKeyring::set(&secret);
+            match set_res {
+                Err(KeyringError::BackendError(_)) => {
+                    // Expected failure when daemon is unreachable
+                }
+                Ok(()) => {
+                    // Clean up if a live platform keyring backend accepted the test entry.
+                    let _ = OsKeyring::delete();
+                }
+                Err(other) => {
+                    eprintln!("Unexpected error type on set: {:?}", other);
+                    std::process::exit(2);
+                }
             }
         }
 

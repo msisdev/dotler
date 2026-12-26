@@ -65,20 +65,26 @@ pub fn get_password(account: &str) -> Result<Option<SecretString>, KeyringError>
     Ok(decoded)
 }
 
-pub fn set_password(account: &str, secret: &str) -> Result<(), KeyringError> {
-    let encoded = super::encode_macos_secret(secret);
-    let out = run_security(&[
+fn build_set_password_args<'a>(account: &'a str, encoded: &'a str) -> [&'a str; 8] {
+    // Omit `-T` when using `-U`: `/usr/bin/security` is trusted by default as the item creator,
+    // while pairing `-U` with `-T` attempts an ACL mutation on existing items and triggers a
+    // blocking macOS SecurityAgent GUI prompt during in-place updates (such as vault rotation).
+    [
         "add-generic-password",
         "-U",
-        "-T",
-        SECURITY_BIN,
         "-s",
         KEYRING_SERVICE_NAME,
         "-a",
         account,
         "-w",
-        encoded.as_str(),
-    ])?;
+        encoded,
+    ]
+}
+
+pub fn set_password(account: &str, secret: &str) -> Result<(), KeyringError> {
+    let encoded = super::encode_macos_secret(secret);
+    let args = build_set_password_args(account, encoded.as_str());
+    let out = run_security(&args)?;
     if out.status.success() {
         Ok(())
     } else {
@@ -114,4 +120,29 @@ pub fn delete_all_passwords(vault_ids: &[String]) -> Result<(), KeyringError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_set_password_args_use_update_without_acl_mutation_flags() {
+        let args = build_set_password_args("vault-123", "dotler-b64:c2VjcmV0");
+        assert_eq!(args[0], "add-generic-password");
+        assert!(args.contains(&"-U"));
+        assert!(!args.contains(&"-T"));
+        assert!(!args.contains(&"-A"));
+        assert_eq!(
+            args[2..],
+            [
+                "-s",
+                KEYRING_SERVICE_NAME,
+                "-a",
+                "vault-123",
+                "-w",
+                "dotler-b64:c2VjcmV0"
+            ]
+        );
+    }
 }

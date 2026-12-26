@@ -1,9 +1,6 @@
 use dotler::config::ConfigError;
 use dotler::config::local::LocalConfig;
-use dotler::config::repo::{
-    OsInfo, RepoConfig, parse_selection_rules, validate_os_target_path_with_home,
-    validate_path_security,
-};
+use dotler::config::repo::{OsInfo, RepoConfig, parse_selection_rules, validate_path_security};
 
 // ---------------------------------------------------------------------------
 // Suite 1: Malformed Syntax, Unknown Attributes & Line-Numbered Error Reporting
@@ -381,6 +378,8 @@ fn test_cwd_path_security_blocks_escapes_and_allows_cwd_paths() {
 
     #[cfg(unix)]
     {
+        use dotler::config::repo::validate_os_target_path_with_home;
+
         let tmp = tempfile::tempdir().unwrap();
         let home_dir = tmp.path().join("home");
         let cwd = tmp.path().join("project");

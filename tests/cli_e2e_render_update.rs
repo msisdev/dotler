@@ -442,3 +442,94 @@ fn test_e2e_self_update_and_package_manager_delegation() {
     assert_eq!(tampered_out.status.code(), Some(2));
     assert_eq!(fs::read(&standalone_exe).unwrap(), b"protected-binary");
 }
+
+#[cfg(windows)]
+#[test]
+fn test_e2e_windows_live_running_exe_self_update_replaces_in_place() {
+    use sha2::{Digest, Sha256};
+
+    let sandbox = E2eSandbox::new();
+    let bin_dir = sandbox.home_dir.join(".local").join("bin");
+    let release_root = sandbox.home_dir.join("live_releases");
+    let v9_dir = release_root.join("v9.9.9");
+    let staging_dir = sandbox.home_dir.join("live_staging");
+    fs::create_dir_all(&bin_dir).unwrap();
+    fs::create_dir_all(&v9_dir).unwrap();
+    fs::create_dir_all(&staging_dir).unwrap();
+
+    // Copy the real compiled dotler.exe so the child updates its own executing image on Windows.
+    let live_exe = bin_dir.join("dotler.exe");
+    fs::copy(env!("CARGO_BIN_EXE_dotler"), &live_exe).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_dotler"), staging_dir.join("dotler.exe")).unwrap();
+    fs::write(release_root.join("latest-version"), "v9.9.9\n").unwrap();
+
+    let target_info = dotler::cli::update::detect_release_target(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        None,
+    )
+    .unwrap();
+    let archive_path = v9_dir.join(&target_info.archive_name);
+    let archive_status = Command::new("tar")
+        .args([
+            "-C",
+            &staging_dir.to_string_lossy(),
+            "-a",
+            "-cf",
+            &archive_path.to_string_lossy(),
+            "dotler.exe",
+        ])
+        .status()
+        .unwrap();
+    assert!(archive_status.success(), "tar zip archive creation failed");
+
+    let archive_bytes = fs::read(&archive_path).unwrap();
+    let mut hasher = Sha256::new();
+    hasher.update(&archive_bytes);
+    let sha_hex: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    fs::write(
+        v9_dir.join(&target_info.checksum_name),
+        format!("{sha_hex}  {}\n", target_info.archive_name),
+    )
+    .unwrap();
+
+    let release_base_url = format!(
+        "file:///{}",
+        release_root.to_string_lossy().replace('\\', "/")
+    );
+
+    // Invoke `live_exe` directly WITHOUT `DOTLER_UPDATE_EXE_PATH` to exercise active-image rename.
+    let update_out = Command::new(&live_exe)
+        .env("HOME", &sandbox.home_dir)
+        .env("USERPROFILE", &sandbox.home_dir)
+        .env("DOTLER_MOCK_KEYRING", "1")
+        .env("DOTLER_RELEASE_BASE_URL", &release_base_url)
+        .env_remove("DOTLER_UPDATE_EXE_PATH")
+        .current_dir(&sandbox.home_dir)
+        .stdin(Stdio::null())
+        .args(["update", "-y", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        update_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&update_out.stderr)
+    );
+    let json: Value = serde_json::from_slice(&update_out.stdout).unwrap();
+    assert_eq!(json["ok"], Value::Bool(true));
+    assert_eq!(json["data"]["status"], Value::String("updated".to_string()));
+    assert!(
+        bin_dir.join("dotler.old-exe").is_file(),
+        "Windows active-image fallback must rename running binary to dotler.old-exe"
+    );
+
+    // The newly placed executable must run cleanly after self-replacement.
+    let ver_out = Command::new(&live_exe).arg("--version").output().unwrap();
+    assert_eq!(ver_out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&ver_out.stdout).starts_with("dotler "));
+}

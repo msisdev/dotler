@@ -7,7 +7,6 @@ authors = ["Minseob Kim"]
 description = "Deterministic dotfile manager with selective encryption, Git sharing, and AI/MCP support."
 license = "MIT"
 repository = "https://github.com/msisdev/dotler"
-homepage = "https://msisdev.github.io/dotler/"
 documentation = "https://msisdev.github.io/dotler/"
 readme = "README.md"
 keywords = ["dotfiles", "cli", "encryption", "configuration", "mcp"]

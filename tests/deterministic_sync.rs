@@ -298,3 +298,89 @@ files = "new.sh"
     assert!(orphan.is_some());
     assert_eq!(orphan.unwrap().status, FileSyncStatus::Orphaned);
 }
+
+#[test]
+fn test_unicode_space_paths_and_crlf_byte_preservation_roundtrip() {
+    use dotler::config::repo::OsInfo;
+    use dotler::engine::sync::SyncEngine;
+    use std::fs;
+
+    let root = tempfile::tempdir().expect("create unicode tempdir");
+    let home_dir = root.path().join("사용자 홈").join("My Profile");
+    let dotler_dir = home_dir.join(".config").join("dotler");
+    let repo_dir = home_dir.join("dotfiles");
+    let app_dir = home_dir.join(".config").join("한글 앱");
+    fs::create_dir_all(&dotler_dir).unwrap();
+    fs::create_dir_all(&repo_dir).unwrap();
+    fs::create_dir_all(&app_dir).unwrap();
+
+    let state_db = dotler::config::state::StateDb::open(&dotler_dir.join("state.db")).unwrap();
+    let lock = dotler::config::state::DotlerLock::new(dotler_dir.join("dotler.lock"))
+        .acquire(
+            std::time::Duration::from_millis(5000),
+            std::time::Duration::from_millis(50),
+        )
+        .unwrap();
+
+    let crlf_bytes = b"line1=alpha\r\nline2=beta\r\n";
+    let tpl_content = format!("home={}/bin\r\n", home_dir.display());
+    fs::write(app_dir.join("crlf.txt"), crlf_bytes).unwrap();
+    fs::write(app_dir.join("설정.conf"), tpl_content.as_bytes()).unwrap();
+
+    let manifest = r#"[koapp]
+default = "~/.config/한글 앱"
+files = """
+crlf.txt
+설정.conf tpl
+"""
+"#;
+    let config = RepoConfig::parse(manifest).unwrap();
+    let engine = SyncEngine::new(
+        "default",
+        &repo_dir,
+        &config,
+        &state_db,
+        vec!["default".to_string()],
+        OsInfo::detect(),
+        None,
+    )
+    .with_home_dir(&home_dir);
+
+    let import_plans = engine.plan(None, &lock).unwrap();
+    let imp = engine.import_files(&import_plans, &lock, false).unwrap();
+    assert_eq!(imp.processed, 2);
+
+    assert_eq!(
+        fs::read(repo_dir.join("koapp").join("crlf.txt")).unwrap(),
+        crlf_bytes,
+        "import must preserve exact CRLF byte sequence"
+    );
+
+    fs::remove_dir_all(&app_dir).unwrap();
+    let export_plans = engine.plan(None, &lock).unwrap();
+    let exp = engine
+        .export_files(&export_plans, &lock, false, false)
+        .unwrap();
+    assert_eq!(exp.processed, 2);
+
+    assert_eq!(
+        fs::read(app_dir.join("crlf.txt")).unwrap(),
+        crlf_bytes,
+        "export must restore exact CRLF byte sequence"
+    );
+    let expected_tpl_repo = "home={{ $HOME }}/bin\r\n";
+    let expected_tpl_os = format!(
+        "home={}/bin\r\n",
+        home_dir.to_string_lossy().replace('\\', "/")
+    );
+    assert_eq!(
+        fs::read_to_string(repo_dir.join("koapp").join("설정.conf")).unwrap(),
+        expected_tpl_repo,
+        "import must templatize Unicode+space home path while preserving CRLF"
+    );
+    assert_eq!(
+        fs::read_to_string(app_dir.join("설정.conf")).unwrap(),
+        expected_tpl_os,
+        "templated Unicode file under Unicode+space home must roundtrip cleanly"
+    );
+}

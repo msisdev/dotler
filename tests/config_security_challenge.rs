@@ -395,6 +395,36 @@ fn test_cwd_path_security_blocks_escapes_and_allows_cwd_paths() {
         assert!(matches!(err, ConfigError::HardBlockedPath { .. }));
         assert_eq!(err.exit_code(), 3);
     }
+
+    #[cfg(windows)]
+    {
+        use dotler::config::repo::validate_os_target_path_with_home;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home_dir = tmp.path().join("home");
+        let ssh_dir = home_dir.join(".ssh");
+        let cwd = tmp.path().join("project");
+        std::fs::create_dir_all(&ssh_dir).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(ssh_dir.join("id_rsa"), b"PRIVATE").unwrap();
+
+        let escape_junction = cwd.join("escaped_ssh");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&escape_junction)
+            .arg(&ssh_dir)
+            .status()
+            .expect("execute cmd mklink /J");
+        assert!(status.success(), "mklink /J must succeed");
+
+        let err =
+            validate_os_target_path_with_home(&escape_junction.join("id_rsa"), &cwd, &home_dir)
+                .expect_err("NTFS junction inside cwd pointing to home must be blocked");
+        assert!(matches!(err, ConfigError::HardBlockedPath { .. }));
+        assert_eq!(err.exit_code(), 3);
+
+        std::fs::remove_dir(&escape_junction).unwrap();
+    }
 }
 
 #[test]

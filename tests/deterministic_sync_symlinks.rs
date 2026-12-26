@@ -353,3 +353,82 @@ files = ".*rc"
     assert_eq!(export_rep2.processed, 0);
     assert_eq!(export_rep2.skipped, 1);
 }
+
+#[cfg(windows)]
+fn create_ntfs_junction(link: &std::path::Path, target: &std::path::Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .status()
+        .expect("execute cmd mklink /J");
+    assert!(
+        status.success(),
+        "mklink /J {} -> {} failed",
+        link.display(),
+        target.display()
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn test_windows_ntfs_junction_in_repo_and_escaping_home_are_hard_blocked() {
+    use dotler::config::repo::is_symlink;
+
+    let sb = SyncTestSandbox::new();
+    let lock = sb.acquire_lock();
+
+    let outside_dir = sb.root.path().join("outside_secret_dir");
+    fs::create_dir_all(&outside_dir).unwrap();
+    fs::write(outside_dir.join("secret.txt"), "TOP_SECRET").unwrap();
+
+    // Case 1: NTFS Junction inside repository (<repo>/evil -> outside_dir) must be blocked by plan() and tidy_groups()
+    let repo_junction = sb.repo_dir.join("evil");
+    create_ntfs_junction(&repo_junction, &outside_dir);
+    assert!(
+        is_symlink(&repo_junction),
+        "NTFS junction must be detected as a reparse link"
+    );
+
+    let toml_repo = r#"[evil]
+os-win = "~/evil"
+files = "secret.txt"
+"#;
+    fs::write(sb.repo_dir.join("dotler.toml"), toml_repo).unwrap();
+    let repo_cfg1 = RepoConfig::load(&sb.repo_dir.join("dotler.toml")).unwrap();
+    let engine1 = sb.sync_engine(&repo_cfg1, None);
+
+    let plan_err = engine1
+        .plan(None, &lock)
+        .expect_err("repo NTFS junction must be blocked");
+    assert_eq!(plan_err.exit_code(), 3);
+    assert_eq!(plan_err.error_code(), "SECURITY_BLOCKED");
+
+    let tidy_err = engine1
+        .tidy_groups(&[], &lock, TidyOrphanPolicy::KeepOnOs, false)
+        .expect_err("tidy must reject repo NTFS junction");
+    assert_eq!(tidy_err.exit_code(), 3);
+    assert_eq!(tidy_err.error_code(), "SECURITY_BLOCKED");
+
+    fs::remove_dir(&repo_junction).unwrap();
+
+    // Case 2: NTFS Junction inside OS home (~/.config/evil_app -> outside_dir) escaping '~' must be blocked
+    let config_dir = sb.home_dir.join(".config");
+    fs::create_dir_all(&config_dir).unwrap();
+    let os_junction = config_dir.join("evil_app");
+    create_ntfs_junction(&os_junction, &outside_dir);
+
+    let toml_os = r#"[evil]
+os-win = "~/.config/evil_app"
+files = "secret.txt"
+"#;
+    let repo_cfg2 = RepoConfig::parse(toml_os).unwrap();
+    let engine2 = sb.sync_engine(&repo_cfg2, None);
+    let os_err = engine2
+        .plan(None, &lock)
+        .expect_err("OS NTFS junction escaping home must be blocked");
+    assert_eq!(os_err.exit_code(), 3);
+    assert_eq!(os_err.error_code(), "SECURITY_BLOCKED");
+
+    fs::remove_dir(&os_junction).unwrap();
+}

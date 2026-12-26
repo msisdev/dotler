@@ -124,6 +124,11 @@ jobs:
             rm -rf "$smoke_cfg"
             "$bin" export -y --json
             grep -q "token=secret-mac" "$smoke_cfg/secret.txt"
+
+            printf '새비밀번호-mac-🔐\n' | "$bin" vault rotate password --password-stdin --json
+            rm -rf "$smoke_cfg"
+            "$bin" export -y --json
+            grep -q "token=secret-mac" "$smoke_cfg/secret.txt"
           fi
 
       - name: Installer & Live Keyring Smoke Test (Windows)

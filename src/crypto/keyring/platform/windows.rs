@@ -161,6 +161,15 @@ mod tests {
             .expect("CredReadW must succeed")
             .expect("stored credential must be present");
         assert_eq!(loaded.expose_secret(), secret);
+
+        // Verify in-place overwrite (password rotation semantics) with a second Unicode secret.
+        let rotated = "새비밀번호-🔐-rotated!";
+        set_password(&account, rotated).expect("CredWriteW must overwrite existing credential");
+        let loaded_rotated = get_password(&account)
+            .expect("CredReadW after overwrite must succeed")
+            .expect("overwritten credential must be present");
+        assert_eq!(loaded_rotated.expose_secret(), rotated);
+
         delete_password(&account).expect("CredDeleteW must succeed");
         assert!(
             get_password(&account)

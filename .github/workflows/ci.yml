@@ -38,7 +38,6 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        if: matrix.os == 'ubuntu-latest'
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Run tests
@@ -184,6 +183,14 @@ jobs:
               $Restored = Get-Content -Raw (Join-Path $HomeDir ".config\demo\secret.txt")
               if ($Restored -notmatch "token=secret-win") {
                 throw "Decrypted secret mismatch on Windows: $Restored"
+              }
+
+              "새비밀번호-win-🔐" | & $Bin vault rotate password --password-stdin --json | Out-Null
+              Remove-Item -Recurse -Force (Join-Path $HomeDir ".config\demo")
+              & $Bin export -y --json | Out-Null
+              $RestoredAfterRotate = Get-Content -Raw (Join-Path $HomeDir ".config\demo\secret.txt")
+              if ($RestoredAfterRotate -notmatch "token=secret-win") {
+                throw "Decrypted secret mismatch after rotate on Windows: $RestoredAfterRotate"
               }
             } finally {
               Pop-Location

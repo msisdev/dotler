@@ -196,8 +196,17 @@ impl ConfirmPrompt {
     }
 }
 
-/// Runs the inline confirmation prompt writing to a custom writer.
+/// Runs the inline confirmation prompt writing to a custom writer using `stdout` TTY detection.
 pub fn confirm_proceed_to<W: Write>(writer: &mut W, title: &str) -> Result<bool, ConfirmError> {
+    confirm_proceed_to_stream(writer, title, io::stdout().is_terminal())
+}
+
+/// Runs the inline confirmation prompt writing to a custom writer with explicit output TTY state.
+pub fn confirm_proceed_to_stream<W: Write>(
+    writer: &mut W,
+    title: &str,
+    output_is_tty: bool,
+) -> Result<bool, ConfirmError> {
     let mut prompt = ConfirmPrompt::new(title);
 
     if let Some(synthetic) =
@@ -209,7 +218,7 @@ pub fn confirm_proceed_to<W: Write>(writer: &mut W, title: &str) -> Result<bool,
         return Ok(prompt.evaluate_str(&synthetic));
     }
 
-    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+    if !io::stdin().is_terminal() || !output_is_tty {
         return Err(ConfirmError::NonTtyError);
     }
 

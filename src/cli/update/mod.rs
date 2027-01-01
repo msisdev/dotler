@@ -7,6 +7,7 @@ mod release;
 mod tests;
 
 use std::fs;
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use crate::cli::channel::{UpdateTempDir, update_err};
@@ -14,7 +15,9 @@ use crate::cli::commands::UpdateArgs;
 use crate::cli::output::UpdateReport;
 use crate::config::repo::OsInfo;
 use crate::engine::EngineError;
-use crate::tui::confirm::{ConfirmError, ConfirmPrompt, confirm_proceed_to};
+use crate::tui::confirm::{
+    ConfirmError, ConfirmPrompt, DEFAULT_CONFIRM_TITLE, confirm_proceed_to_stream,
+};
 
 pub use crate::cli::channel::{
     DEFAULT_GITHUB_REPO, HOMEBREW_CORE_RELEASE_MARKER, InstallMethod, ReleaseMetadata,
@@ -139,15 +142,17 @@ fn check_update_preconditions(
             });
         }
         let mut stderr = std::io::stderr();
-        let approved = match confirm_proceed_to(&mut stderr, "update") {
-            Ok(val) => val,
-            Err(ConfirmError::NonTtyError) => {
-                return Err(EngineError::NonInteractiveConfirmationRequired {
-                    command: "update".to_string(),
-                });
-            }
-            Err(ConfirmError::TerminalIoError(e)) => return Err(EngineError::Io(e)),
-        };
+        let stderr_is_tty = stderr.is_terminal();
+        let approved =
+            match confirm_proceed_to_stream(&mut stderr, DEFAULT_CONFIRM_TITLE, stderr_is_tty) {
+                Ok(val) => val,
+                Err(ConfirmError::NonTtyError) => {
+                    return Err(EngineError::NonInteractiveConfirmationRequired {
+                        command: "update".to_string(),
+                    });
+                }
+                Err(ConfirmError::TerminalIoError(e)) => return Err(EngineError::Io(e)),
+            };
         if !approved {
             return Ok(Some(ctx.report("cancelled", false, None)));
         }

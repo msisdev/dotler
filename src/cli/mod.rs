@@ -71,7 +71,8 @@ pub fn run_with_io<W1: Write, W2: Write>(
         }
     };
 
-    let is_interactive = std::io::stdin().is_terminal() && !cli.json;
+    let is_interactive =
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && !cli.json;
 
     match commands::dispatch(&cli, is_interactive, stdout, stderr) {
         Ok(code) => Ok(code),

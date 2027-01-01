@@ -80,12 +80,13 @@ files = "* enc=full"
 
 ## 3. Standard Operational Guidelines & Command Cheatsheet
 Follow the 5-step execution loop:
-1. Inspect or edit `dotler.toml` and target files.
-2. Validate config and path safety: `dotler check --json`
-3. Reconcile formats, sub-group moves, and orphans: `dotler tidy --json` (pass `--purge` only when explicitly asked to delete orphaned OS files)
-4. Simulate without writes: `dotler import --dry-run --json` or `dotler export --dry-run --json`
-5. Apply changes: `dotler import --json` or `dotler export --json`
+1. Initialize or edit `dotler.toml` (`dotler init [--label <name>] [-d <device>] [--repo-path <dir>]`) and target files.
+2. Validate config and inspect 3-way status: `dotler check --json` and `dotler status [groups...] --json`
+3. Reconcile formats, sub-group moves, and orphans: `dotler tidy [groups...] --json` (pass `--purge` only when explicitly asked to delete orphaned OS files)
+4. Simulate without writes: `dotler import --dry-run --json` or `dotler export --dry-run --json` (returns aggregate `SyncReport` counts; use `dotler status --json` for per-file paths)
+5. Apply changes: `dotler import [groups...] --json` or `dotler export [groups...] --json`
 
+- Additional Top-Level Commands: `dotler ai` (this briefing), `dotler mcp` (built-in `stdio` JSON-RPC 2.0 MCP server, stateless idle), `dotler update [--check] [--version <tag>] [-f] [-y]` (release check / SHA-256 verified self-update or package-manager upgrade hint).
 - Global & Sync Flags: `-j`/`--json`, `-d <device>`, `-r <repo>`, `--dry-run`, `-y`/`--yes` (non-TTY without `--json`), `-f`/`--force` (overwrite conflicts), `-a`/`--all`, `--skip-encrypted` (plaintext-only without unlocking vault; plaintext-only groups skip unlock automatically).
 - Remote Git (`git` binary not required): `dotler git ls <url> [-b <branch>]`, `dotler git clone <url> [group[:alias]...]`, `dotler git install <url> <groups...> [--path <dir>]`, `dotler git uninstall [groups...]`. Prefixes: `gh:`/`github:`, `gl:`/`gitlab:`, `cb:`/`codeberg:`, `srht:`/`sourcehut:`, `bb:`/`bitbucket:`, HTTPS URLs; subdirectory manifests use `/<subpath>` on `gh:`/`cb:`/`srht:`/`bb:` or `.git/<subpath>` on `gl:`/custom HTTPS.
 - Exit Codes: `0` ok, `1` sync conflict or format mismatch (run `tidy`), `2` config/args/IO error, `3` security blocked, `4` auth/lock error.

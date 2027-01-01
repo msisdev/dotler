@@ -116,3 +116,27 @@ fn test_render_briefing_deduplicates_matching_os_keys() {
     assert!(netbsd_briefing.contains("- Matching OS Keys: `os-bsd`\n"));
     assert!(!netbsd_briefing.contains("`os-netbsd`"));
 }
+
+#[test]
+fn test_render_briefing_covers_all_eleven_top_level_cli_commands() {
+    let cfg = LocalConfig::default();
+    let briefing = render_briefing(&cfg, &OsInfo::new("ubuntu", "nux"), true);
+    for cmd in [
+        "dotler init",
+        "dotler git",
+        "dotler check",
+        "dotler status",
+        "dotler import",
+        "dotler export",
+        "dotler tidy",
+        "dotler vault",
+        "dotler ai",
+        "dotler mcp",
+        "dotler update",
+    ] {
+        assert!(
+            briefing.contains(cmd),
+            "render_briefing must document top-level command `{cmd}`"
+        );
+    }
+}

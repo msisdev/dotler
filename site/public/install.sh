@@ -55,8 +55,7 @@ verify_sha256() {
     elif command -v openssl >/dev/null 2>&1; then
         actual="$(openssl dgst -sha256 "$archive_path" | awk '{print $NF}')"
     else
-        printf "Warning: No SHA-256 tool found; skipping checksum verification.\n" >&2
-        return 0
+        err "No SHA-256 checksum tool found (required one of: sha256sum, shasum, openssl)."
     fi
 
     if [ "$actual" != "$expected" ]; then

@@ -2,11 +2,11 @@
 
 All notable changes to `dotler` are documented in this file.
 
-## [1.0.0]
+## [0.11.0]
 
-First stable release of `dotler`.
+Pre-1.0 release consolidating the `v1.0.0` CLI, configuration, vault, and MCP contracts for real-world validation prior to locking SemVer `1.x`.
 
-### Compatibility & Stability Policy
+### Planned `v1.0.0` Compatibility & Stability Policy
 
 Starting with `v1.0.0`, Semantic Versioning (`1.x`) guarantees backward compatibility for:
 

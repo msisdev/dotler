@@ -1,6 +1,5 @@
 //! Read-only encryption detection and multi-repository vault status inspection.
 
-use std::fs;
 use std::path::Path;
 
 use crate::config::local::LocalConfig;
@@ -46,15 +45,8 @@ fn is_legacy_encrypted_archive(path: &Path, expected_vid: Option<&str>) -> bool 
     let Some(fname) = path.file_name().map(|n| n.to_string_lossy()) else {
         return false;
     };
-    (crate::crypto::LEGACY_CONTENT_ENC_SUFFIXES
-        .iter()
-        .any(|s| fname.ends_with(s))
-        || crate::crypto::LEGACY_FULL_ENC_SUFFIXES
-            .iter()
-            .any(|s| fname.ends_with(s)))
-        && fs::read(path).ok().is_some_and(|bytes| {
-            crate::crypto::is_legacy_dotler_archive_bytes(&bytes, expected_vid)
-        })
+    crate::crypto::is_legacy_enc_name(&fname)
+        && crate::crypto::is_legacy_dotler_archive_file(path, expected_vid)
 }
 
 fn has_encrypted_repo_files_matching<F>(

@@ -234,6 +234,26 @@ impl RepoConfig {
         }
     }
 
+    /// Resolves the current owning group and relative path for a ledger record whose recorded
+    /// sub-group may have been removed while its top-level root group still exists.
+    pub fn resolve_record_owner<'a>(
+        &'a self,
+        group_name: &'a str,
+        relative_path: &str,
+    ) -> Option<(&'a str, String)> {
+        if self.groups.contains_key(group_name) {
+            return Some(self.resolve_owning_group(group_name, relative_path));
+        }
+        let (rec_root, rec_sub_opt) = split_group_root_and_subpath(group_name);
+        let rec_sub = rec_sub_opt?;
+        if self.groups.contains_key(rec_root) {
+            let combined = format!("{rec_sub}/{relative_path}");
+            Some(self.resolve_owning_group(rec_root, &combined))
+        } else {
+            None
+        }
+    }
+
     /// Expands `filters` using subtree prefix matching (`vault` matches `vault` and `vault.*`),
     /// returning deduplicated canonical group names in deterministic order or the first unmatched filter.
     pub fn matching_groups<'a>(&'a self, filters: &[String]) -> Result<Vec<&'a str>, String> {

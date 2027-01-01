@@ -202,3 +202,44 @@ pub(crate) fn resolve_with_existing_ancestors(path: &Path) -> PathBuf {
     }
     lexical
 }
+
+pub(crate) fn remove_file_ignore_not_found(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn strip_windows_file_uri_leading_slash(path: &str) -> &str {
+    if let Some(rest) = path.strip_prefix('/') {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\')
+        {
+            return rest;
+        }
+    }
+    path
+}
+
+pub(crate) fn strip_relative_suffix_to_base(target: &Path, relative_path: &str) -> Option<PathBuf> {
+    let rel_comps: Vec<_> = Path::new(relative_path)
+        .components()
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .collect();
+    if rel_comps.is_empty() {
+        return None;
+    }
+    let mut base = target.to_path_buf();
+    for comp in rel_comps.into_iter().rev() {
+        if base.file_name() == Some(comp.as_os_str()) {
+            base.pop();
+        } else {
+            return None;
+        }
+    }
+    (!base.as_os_str().is_empty() && base.parent().is_some()).then_some(base)
+}

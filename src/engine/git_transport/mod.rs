@@ -1,6 +1,7 @@
 //! Shallow Git clone transport and bounded HTTP payload fetching.
 
 mod clone;
+mod fetch;
 mod http;
 #[cfg(test)]
 mod tests;
@@ -11,9 +12,9 @@ use std::path::{Path, PathBuf};
 use crate::engine::EngineError;
 
 pub use clone::GitRunner;
+pub use fetch::fetch_http_text;
 #[cfg(test)]
 use http::UreqGitHttp;
-pub use http::fetch_http_text;
 
 /// RAII temporary directory deleted on drop unless explicitly defused.
 pub(crate) struct TempDirGuard {

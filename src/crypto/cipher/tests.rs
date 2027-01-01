@@ -134,6 +134,30 @@ fn test_full_encrypted_file_roundtrip_swap_and_cross_format_rejection() {
     );
     assert_eq!(strip_legacy_content_enc_suffix("secret.env.e.dotler"), None);
 
+    // Empty-stem filenames and non-32-hex .fenc names must never be misclassified as encrypted
+    for bare in [
+        ".e.dotler",
+        "dir/.e.dotler",
+        ".enc",
+        "dir/.enc",
+        ".dotler.enc",
+        "dir/.dotler.enc",
+    ] {
+        assert!(!is_content_enc_name(bare), "bare={bare}");
+        assert_eq!(strip_content_enc_suffix(bare), None, "bare={bare}");
+        assert_eq!(strip_legacy_content_enc_suffix(bare), None, "bare={bare}");
+        assert!(!is_legacy_enc_name(bare), "bare={bare}");
+    }
+    for bad_fenc in [
+        "notes.fenc",
+        "notes.dotler.fenc",
+        "ABCDEF0123456789ABCDEF0123456789.fenc",
+        "short1234.dotler.fenc",
+    ] {
+        assert_eq!(parse_legacy_fenc_filename_stem(bad_fenc), None);
+        assert!(!is_legacy_enc_name(bad_fenc));
+    }
+
     // Different vault key produces a different filename token and rejects decryption
     assert_ne!(
         fname_a,

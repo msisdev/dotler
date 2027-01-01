@@ -3,13 +3,12 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::config::repo::{group_repo_dir, prune_empty_parent_dirs};
+use crate::config::repo::{group_repo_dir, join_posix_rel, prune_empty_parent_dirs};
 use crate::config::state::write_file_safe;
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
     CONTENT_ENC_SUFFIX, EncryptedFile, FULL_ENC_SUFFIX, FullEncryptedFile,
-    LEGACY_CONTENT_ENC_SUFFIXES, LEGACY_FULL_ENC_SUFFIXES, VaultKey,
-    is_legacy_dotler_archive_bytes,
+    LEGACY_CONTENT_ENC_SUFFIXES, LEGACY_FULL_ENC_SUFFIXES, VaultKey, is_legacy_dotler_archive_file,
 };
 use crate::engine::EngineError;
 use crate::engine::check::FileActionPlan;
@@ -77,8 +76,11 @@ pub(super) fn execute_prepared_import(
 pub(super) fn all_repo_paths_for_plan(engine: &SyncEngine, plan: &FileActionPlan) -> Vec<PathBuf> {
     let g_repo_dir = group_repo_dir(&engine.repo_dir, &plan.group_name);
     let mut paths = vec![
-        g_repo_dir.join(&plan.relative_path),
-        g_repo_dir.join(format!("{}{CONTENT_ENC_SUFFIX}", plan.relative_path)),
+        join_posix_rel(&g_repo_dir, &plan.relative_path),
+        join_posix_rel(
+            &g_repo_dir,
+            &format!("{}{CONTENT_ENC_SUFFIX}", plan.relative_path),
+        ),
     ];
     let expected_vid = engine
         .repo_config
@@ -86,12 +88,9 @@ pub(super) fn all_repo_paths_for_plan(engine: &SyncEngine, plan: &FileActionPlan
         .as_ref()
         .map(|v| v.vault_id.as_str());
     for suffix in LEGACY_CONTENT_ENC_SUFFIXES {
-        let legacy_enc = g_repo_dir.join(format!("{}{suffix}", plan.relative_path));
+        let legacy_enc = join_posix_rel(&g_repo_dir, &format!("{}{suffix}", plan.relative_path));
         if legacy_enc != plan.repo_file_path
-            && legacy_enc.is_file()
-            && fs::read(&legacy_enc)
-                .map(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
-                .unwrap_or(false)
+            && is_legacy_dotler_archive_file(&legacy_enc, expected_vid)
         {
             paths.push(legacy_enc);
         }
@@ -102,11 +101,7 @@ pub(super) fn all_repo_paths_for_plan(engine: &SyncEngine, plan: &FileActionPlan
         if let Some(stem) = fenc_name.strip_suffix(FULL_ENC_SUFFIX) {
             for suffix in LEGACY_FULL_ENC_SUFFIXES {
                 let legacy_fenc = g_repo_dir.join(format!("{stem}{suffix}"));
-                if legacy_fenc.is_file()
-                    && fs::read(&legacy_fenc)
-                        .map(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
-                        .unwrap_or(false)
-                {
+                if is_legacy_dotler_archive_file(&legacy_fenc, expected_vid) {
                     paths.push(legacy_fenc);
                 }
             }

@@ -1,14 +1,20 @@
 use crate::config::ConfigError;
 
 mod fs_guard;
+mod repo_guard;
 mod walk;
 
+pub(crate) use fs_guard::validate_target_under_home_or_base;
 pub use fs_guard::{
-    validate_dir_no_symlinks, validate_os_dir_path, validate_os_dir_path_with_home,
-    validate_os_target_path, validate_os_target_path_with_home, validate_repo_target_disjointness,
+    validate_os_dir_path, validate_os_dir_path_with_home, validate_os_target_path,
+    validate_os_target_path_with_home,
 };
+pub use repo_guard::{validate_dir_no_symlinks, validate_repo_target_disjointness};
 pub use walk::{WalkDir, WalkEntry, is_symlink, prune_empty_parent_dirs};
-pub(crate) use walk::{normalize_lexical_path, resolve_with_existing_ancestors};
+pub(crate) use walk::{
+    normalize_lexical_path, remove_file_ignore_not_found, resolve_with_existing_ancestors,
+    strip_relative_suffix_to_base, strip_windows_file_uri_leading_slash,
+};
 
 fn hard_blocked(path: &str, reason: &str) -> ConfigError {
     ConfigError::HardBlockedPath {

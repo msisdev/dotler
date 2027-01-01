@@ -1,10 +1,14 @@
+//! 2-column `<mode> <pattern>` parser and syntax validation for `dotler.toml` `files` rules.
+
 use crate::config::ConfigError;
 use crate::config::path_security::validate_rule_pattern;
 
 use super::glob::GlobPattern;
+use super::hints::{
+    PREFIX_SYNTAX_GUIDE, invalid_attr, is_legacy_attr, parse_extra_tokens_error,
+    parse_legacy_bang_error, parse_single_token_error, suggest_legacy_prefix,
+};
 use super::{SelectionMode, SelectionRule};
-
-const PREFIX_SYNTAX_GUIDE: &str = "Use '<mode> <pattern>' prefix syntax: '+' (plain), '+t' (template), '+e' (content-encrypted), '+ee' (full-encrypted), '+et'/'+te' or '+eet'/'+tee' (encrypted + template), or '-' (exclude).";
 
 fn validate_glob_syntax(pattern: &str, line_no: usize) -> Result<(), ConfigError> {
     let trimmed = pattern.trim_start_matches("./").trim_end_matches('/');
@@ -20,58 +24,10 @@ fn validate_glob_syntax(pattern: &str, line_no: usize) -> Result<(), ConfigError
     Ok(())
 }
 
-fn invalid_attr(
-    attribute: impl Into<String>,
+pub(super) fn parse_mode_prefix(
+    prefix: &str,
     line_no: usize,
-    hint: impl Into<String>,
-) -> ConfigError {
-    ConfigError::InvalidSelectionAttribute {
-        attribute: attribute.into(),
-        line_no,
-        hint: hint.into(),
-    }
-}
-
-fn is_legacy_attr(tok: &str) -> bool {
-    matches!(
-        tok,
-        "enc"
-            | "enc=cont"
-            | "enc=full"
-            | "tpl"
-            | "encrypt"
-            | "fenc"
-            | "encn"
-            | "encp"
-            | "template"
-            | "tmp"
-            | "tmpl"
-    ) || tok.starts_with("enc=")
-}
-
-fn suggest_legacy_prefix(attrs: &[&str]) -> &'static str {
-    let mut enc_level: u8 = 0;
-    let mut has_tpl = false;
-    for &attr in attrs {
-        match attr {
-            "enc=full" | "fenc" | "encn" | "encp" => enc_level = 2,
-            "enc" | "enc=cont" | "encrypt" => enc_level = enc_level.max(1),
-            "tpl" | "template" | "tmp" | "tmpl" => has_tpl = true,
-            _ if attr.starts_with("enc=") => enc_level = enc_level.max(1),
-            _ => {}
-        }
-    }
-    match (enc_level, has_tpl) {
-        (0, false) => "+",
-        (0, true) => "+t",
-        (1, false) => "+e",
-        (1, true) => "+et",
-        (2, false) => "+ee",
-        _ => "+eet",
-    }
-}
-
-fn parse_mode_prefix(prefix: &str, line_no: usize) -> Result<SelectionMode, ConfigError> {
+) -> Result<SelectionMode, ConfigError> {
     if prefix == "-" {
         return Ok(SelectionMode::Exclude);
     }
@@ -145,83 +101,12 @@ fn parse_mode_prefix(prefix: &str, line_no: usize) -> Result<SelectionMode, Conf
     })
 }
 
-fn parse_single_token_error(trimmed: &str, line_no: usize) -> ConfigError {
-    if trimmed == "+" || trimmed == "-" {
-        return invalid_attr(
-            trimmed,
-            line_no,
-            format!(
-                "Pattern cannot be empty after prefix '{trimmed}'. Expected '{trimmed} <pattern>'."
-            ),
-        );
-    }
-    if let Some(rest) = trimmed.strip_prefix('-') {
-        if rest.chars().all(|c| c.is_ascii_alphabetic()) {
-            return invalid_attr(
-                trimmed,
-                line_no,
-                format!(
-                    "Exclusion prefix '-' does not accept options ('{trimmed}') and requires a pattern. Use '- <pattern>'."
-                ),
-            );
-        }
-        return invalid_attr(
-            trimmed,
-            line_no,
-            format!(
-                "Expected whitespace between exclusion prefix '-' and pattern (e.g. '- {rest}'). {PREFIX_SYNTAX_GUIDE}"
-            ),
-        );
-    }
-    if let Some(rest) = trimmed.strip_prefix('+') {
-        if parse_mode_prefix(trimmed, line_no).is_ok() {
-            return invalid_attr(
-                trimmed,
-                line_no,
-                format!(
-                    "Pattern cannot be empty after mode prefix '{trimmed}'. Expected '{trimmed} <pattern>'."
-                ),
-            );
-        }
-        if rest.contains(['.', '/', '*', '?', '[']) {
-            return invalid_attr(
-                trimmed,
-                line_no,
-                format!(
-                    "Expected whitespace between mode prefix and pattern (e.g. '+ {rest}'). {PREFIX_SYNTAX_GUIDE}"
-                ),
-            );
-        }
-        return parse_mode_prefix(trimmed, line_no).unwrap_err();
-    }
-    invalid_attr(
-        trimmed,
-        line_no,
-        format!(
-            "Missing mode prefix on rule '{trimmed}'. Use '+ {trimmed}' for plaintext include. {PREFIX_SYNTAX_GUIDE}"
-        ),
-    )
-}
-
 fn parse_rule_line(trimmed: &str, line_no: usize) -> Result<SelectionRule, ConfigError> {
-    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-
     if trimmed.starts_with('!') {
-        let pat = trimmed
-            .trim_start_matches('!')
-            .split_whitespace()
-            .next()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("<pattern>");
-        return Err(invalid_attr(
-            trimmed,
-            line_no,
-            format!(
-                "Legacy exclusion syntax '!' is no longer supported. Use '- {pat}' instead. {PREFIX_SYNTAX_GUIDE}"
-            ),
-        ));
+        return Err(parse_legacy_bang_error(trimmed, line_no));
     }
 
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
     match tokens.as_slice() {
         [single] => Err(parse_single_token_error(single, line_no)),
         [first, second] => {
@@ -231,7 +116,7 @@ fn parse_rule_line(trimmed: &str, line_no: usize) -> Result<SelectionRule, Confi
                 validate_glob_syntax(second, line_no)?;
                 Ok(SelectionRule::new((*second).to_string(), mode, line_no))
             } else if is_legacy_attr(second) {
-                let suggested = suggest_legacy_prefix(&[second]);
+                let suggested = suggest_legacy_prefix(None, &[second]);
                 Err(invalid_attr(
                     *second,
                     line_no,
@@ -247,55 +132,7 @@ fn parse_rule_line(trimmed: &str, line_no: usize) -> Result<SelectionRule, Confi
                 ))
             }
         }
-        [first, second, rest @ ..] => {
-            if first.starts_with('+') || first.starts_with('-') {
-                parse_mode_prefix(first, line_no)?;
-                let trailing = rest.join(" ");
-                if *first == "-" {
-                    return Err(invalid_attr(
-                        trailing,
-                        line_no,
-                        format!(
-                            "Exclusion rule '- <pattern>' does not accept trailing attributes. Use '- {second}'."
-                        ),
-                    ));
-                }
-                if rest.iter().any(|t| is_legacy_attr(t)) {
-                    let suggested = suggest_legacy_prefix(rest);
-                    return Err(invalid_attr(
-                        trailing,
-                        line_no,
-                        format!(
-                            "Legacy trailing attributes are no longer supported. Move options to the prefix: '{suggested} {second}'. {PREFIX_SYNTAX_GUIDE}"
-                        ),
-                    ));
-                }
-                return Err(invalid_attr(
-                    trailing,
-                    line_no,
-                    format!(
-                        "Expected 2-column format '<mode> <pattern>' with no extra tokens. {PREFIX_SYNTAX_GUIDE}"
-                    ),
-                ));
-            }
-            let all_trailing = &tokens[1..];
-            if all_trailing.iter().any(|t| is_legacy_attr(t)) {
-                let suggested = suggest_legacy_prefix(all_trailing);
-                let trailing = all_trailing.join(" ");
-                return Err(invalid_attr(
-                    trailing,
-                    line_no,
-                    format!(
-                        "Legacy trailing attributes are no longer supported. Use '{suggested} {first}' instead. {PREFIX_SYNTAX_GUIDE}"
-                    ),
-                ));
-            }
-            Err(invalid_attr(
-                trimmed,
-                line_no,
-                format!("Expected 2-column format '<mode> <pattern>'. {PREFIX_SYNTAX_GUIDE}"),
-            ))
-        }
+        [_, _, ..] => Err(parse_extra_tokens_error(trimmed, &tokens, line_no)),
         [] => unreachable!(),
     }
 }

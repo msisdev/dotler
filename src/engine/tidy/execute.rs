@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use crate::config::path_security::remove_file_ignore_not_found;
 use crate::config::repo::prune_empty_parent_dirs;
 use crate::config::state::{SyncedFileRecord, write_file_safe};
 use crate::crypto::ExposeSecret;
@@ -126,12 +127,4 @@ fn finalize_repo_conversion(
         &op.rel_path,
         false,
     )
-}
-
-fn remove_file_ignore_not_found(path: &Path) -> Result<(), std::io::Error> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-    }
 }

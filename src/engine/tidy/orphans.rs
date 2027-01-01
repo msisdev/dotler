@@ -1,11 +1,11 @@
 //! Orphan detection, scope filtering, and OS/ledger cleanup for `tidy`.
 
 use std::collections::{BTreeSet, HashSet};
-use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::config::path_security::{
-    normalize_lexical_path, resolve_with_existing_ancestors, validate_os_target_path_with_home,
+    remove_file_ignore_not_found, resolve_with_existing_ancestors, strip_relative_suffix_to_base,
+    validate_target_under_home_or_base,
 };
 use crate::config::repo::{
     evaluate_selection, group_matches_filter, group_repo_dir, is_cwd_group_path, is_symlink,
@@ -120,33 +120,13 @@ fn validate_orphan_purge_boundary(
     group_base: &Path,
     home_dir: &Path,
 ) -> Result<(), EngineError> {
-    let norm_home = normalize_lexical_path(home_dir);
-    let canon_home = fs::canonicalize(home_dir).unwrap_or_else(|_| norm_home.clone());
-    let norm_base = normalize_lexical_path(group_base);
-    let under_home = norm_base.starts_with(&norm_home) || norm_base.starts_with(&canon_home);
-
-    if under_home {
-        validate_os_target_path_with_home(orphan_path, home_dir, home_dir)?;
-    } else {
-        if is_symlink(group_base) {
-            return Err(EngineError::HardBlockedPath {
-                path: group_base.to_path_buf(),
-                reason: "orphan group base directory cannot be a symbolic link".to_string(),
-            });
-        }
-        if group_base.exists() {
-            validate_os_target_path_with_home(orphan_path, group_base, home_dir)?;
-        }
-    }
+    validate_target_under_home_or_base(
+        orphan_path,
+        group_base,
+        home_dir,
+        "orphan group base directory cannot be a symbolic link",
+    )?;
     Ok(())
-}
-
-fn remove_file_ignore_not_found(path: &Path) -> Result<(), std::io::Error> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-    }
 }
 
 fn collect_active_target_paths(
@@ -187,22 +167,12 @@ fn collect_active_target_paths(
 }
 
 fn should_skip_encrypted_orphan(engine: &SyncEngine, rec: &SyncedFileRecord) -> bool {
-    let (owner_group, owner_rel) = if engine.repo_config.groups.contains_key(&rec.group_name) {
-        let (g, r) = engine
-            .repo_config
-            .resolve_owning_group(&rec.group_name, &rec.relative_path);
-        (Some(g), r)
-    } else {
-        let (rec_root, rec_sub_opt) = split_group_root_and_subpath(&rec.group_name);
-        if let Some(rec_sub) = rec_sub_opt
-            && engine.repo_config.groups.contains_key(rec_root)
-        {
-            let combined = format!("{rec_sub}/{}", rec.relative_path);
-            let (g, r) = engine.repo_config.resolve_owning_group(rec_root, &combined);
-            (Some(g), r)
-        } else {
-            (None, rec.relative_path.clone())
-        }
+    let (owner_group, owner_rel) = match engine
+        .repo_config
+        .resolve_record_owner(&rec.group_name, &rec.relative_path)
+    {
+        Some((g, r)) => (Some(g), r),
+        None => (None, rec.relative_path.clone()),
     };
     let expected_vid = engine
         .repo_config
@@ -269,24 +239,8 @@ fn resolve_orphan_group_base(
         }
     }
 
-    let rel_comps: Vec<_> = Path::new(relative_path)
-        .components()
-        .filter(|c| matches!(c, Component::Normal(_)))
-        .collect();
-    if !rel_comps.is_empty() {
-        let mut base = orphan_path.to_path_buf();
-        let mut matched = true;
-        for comp in rel_comps.into_iter().rev() {
-            if base.file_name() == Some(comp.as_os_str()) {
-                base.pop();
-            } else {
-                matched = false;
-                break;
-            }
-        }
-        if matched && !base.as_os_str().is_empty() && base.parent().is_some() {
-            return base;
-        }
+    if let Some(base) = strip_relative_suffix_to_base(orphan_path, relative_path) {
+        return base;
     }
 
     engine.group_base_for(group_name)

@@ -1,7 +1,8 @@
 //! CLI handlers for `vault from <file|git|url>` external vault import and `.e.dotler` / `.ee.dotler` re-keying.
 
 mod rekey;
-
+#[cfg(test)]
+mod rekey_tests;
 #[cfg(test)]
 mod tests;
 

@@ -4,6 +4,9 @@ mod slot;
 #[cfg(test)]
 mod tests;
 
+use std::fs;
+use std::path::Path;
+
 use crate::crypto::vault::{VaultError, bytes_to_hex};
 
 #[cfg(any(target_os = "macos", test))]
@@ -21,8 +24,12 @@ pub const FULL_ENC_TOKEN_HEX_LEN: usize = 32;
 pub const FULL_ENC_AAD_DOMAIN: &[u8] = b"dotler-fenc-v1";
 pub const FULL_ENC_MAX_PATH_BYTES: usize = 4096;
 
+fn has_non_empty_filename_stem(stripped: &str) -> bool {
+    !stripped.is_empty() && !stripped.ends_with('/') && !stripped.ends_with('\\')
+}
+
 pub fn is_content_enc_name(name: &str) -> bool {
-    name.ends_with(CONTENT_ENC_SUFFIX)
+    strip_content_enc_suffix(name).is_some()
 }
 
 pub fn is_full_enc_name(name: &str) -> bool {
@@ -31,6 +38,7 @@ pub fn is_full_enc_name(name: &str) -> bool {
 
 pub fn strip_content_enc_suffix(name: &str) -> Option<&str> {
     name.strip_suffix(CONTENT_ENC_SUFFIX)
+        .filter(|stem| has_non_empty_filename_stem(stem))
 }
 
 pub fn strip_legacy_content_enc_suffix(name: &str) -> Option<&str> {
@@ -40,6 +48,7 @@ pub fn strip_legacy_content_enc_suffix(name: &str) -> Option<&str> {
     LEGACY_CONTENT_ENC_SUFFIXES
         .iter()
         .find_map(|suffix| name.strip_suffix(suffix))
+        .filter(|stem| has_non_empty_filename_stem(stem))
 }
 
 fn is_valid_fenc_token_hex(stem: &str) -> bool {
@@ -62,6 +71,11 @@ pub fn parse_legacy_fenc_filename_stem(name_or_stem: &str) -> Option<&str> {
         .filter(|stem| is_valid_fenc_token_hex(stem))
 }
 
+pub fn is_legacy_enc_name(file_name: &str) -> bool {
+    strip_legacy_content_enc_suffix(file_name).is_some()
+        || parse_legacy_fenc_filename_stem(file_name).is_some()
+}
+
 pub fn is_legacy_dotler_archive_bytes(bytes: &[u8], expected_vid_hex: Option<&str>) -> bool {
     if bytes.len() < ENC_FILE_MIN_LEN {
         return false;
@@ -71,6 +85,13 @@ pub fn is_legacy_dotler_archive_bytes(bytes: &[u8], expected_vid_hex: Option<&st
     } else {
         false
     }
+}
+
+pub fn is_legacy_dotler_archive_file(path: &Path, expected_vid_hex: Option<&str>) -> bool {
+    path.is_file()
+        && fs::read(path)
+            .ok()
+            .is_some_and(|bytes| is_legacy_dotler_archive_bytes(&bytes, expected_vid_hex))
 }
 
 pub(super) fn decode_hex_16(stem: &str) -> Result<[u8; 16], VaultError> {

@@ -114,3 +114,36 @@ fn test_rotate_commands_respect_use_keyring_false_and_fail_fast_on_wrong_old_pas
         "kr-off-pass-111"
     );
 }
+
+#[test]
+fn test_try_walk_group_files_skips_tmp_and_prunes_nested_subgroups() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_dir = tmp.path();
+    fs::create_dir_all(repo_dir.join("app/sub/leaf")).unwrap();
+    fs::write(repo_dir.join("app/root.e.dotler"), b"root").unwrap();
+    fs::write(
+        repo_dir.join(format!(
+            "app/{}12345.e.dotler",
+            crate::config::state::TMP_FILE_PREFIX
+        )),
+        b"tmp",
+    )
+    .unwrap();
+    fs::write(repo_dir.join("app/sub/leaf/child.e.dotler"), b"child").unwrap();
+
+    fs::write(
+        repo_dir.join("dotler.toml"),
+        "[app]\nos-nux = \"~/.config/app\"\nfiles = \"+e *\"\n\n[app.sub.leaf]\nfiles = \"+e *\"\n",
+    )
+    .unwrap();
+    let repo_cfg = RepoConfig::load_without_vault_check(&repo_dir.join("dotler.toml")).unwrap();
+
+    let root_files = super::try_walk_group_files(repo_dir, &repo_cfg, "app").unwrap();
+    assert_eq!(root_files, vec![repo_dir.join("app/root.e.dotler")]);
+
+    let child_files = super::try_walk_group_files(repo_dir, &repo_cfg, "app.sub.leaf").unwrap();
+    assert_eq!(
+        child_files,
+        vec![repo_dir.join("app/sub/leaf/child.e.dotler")]
+    );
+}

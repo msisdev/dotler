@@ -6,6 +6,8 @@
 
 mod client;
 #[cfg(test)]
+mod fake_server;
+#[cfg(test)]
 mod security_tests;
 #[cfg(test)]
 mod tests;

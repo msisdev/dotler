@@ -5,6 +5,7 @@ mod plan;
 mod target_path;
 #[cfg(test)]
 mod tests;
+mod uninstall;
 mod wal;
 
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ use crate::engine::git_transport::{GitRunner, TempDirGuard};
 use crate::engine::observer::{CommandObserver, NoopObserver};
 use crate::engine::remote::{RemoteRepoUrl, discover_manifests_in_tree, parse_url};
 
-pub use wal::{uninstall_remote, uninstall_remote_with_observer};
+pub use uninstall::{uninstall_remote, uninstall_remote_with_observer};
 
 use plan::plan_remote_install;
 use wal::execute_install_wal;

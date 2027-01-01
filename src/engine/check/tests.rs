@@ -299,7 +299,13 @@ fn run_check_validates_content_enc_aead_and_template_utf8_when_unlocked() {
     // 1. Valid UTF-8 `+et` passes `run_check`.
     let valid_enc = vkey.encrypt_file(b"path = {{ $HOME }}/data\n").unwrap();
     fs::write(repo_dir.join("sec/app.conf.e.dotler"), valid_enc.to_bytes()).unwrap();
+    // A non-32-hex `.fenc` file (even with matching vault_id prefix bytes) is not a legacy
+    // full-encrypted archive and must not be falsely flagged by `run_check`.
+    let mut non_hex_fenc = vkey.vault_id_bytes().to_vec();
+    non_hex_fenc.extend_from_slice(&[0u8; 64]);
+    fs::write(repo_dir.join("sec/notes.fenc"), &non_hex_fenc).unwrap();
     assert!(run_check(&ctx, None, &lock).is_ok());
+    fs::remove_file(repo_dir.join("sec/notes.fenc")).unwrap();
 
     // 2. Binary/NUL `+et` fails `run_check` with `InvalidTemplateContent`.
     let bin_enc = vkey.encrypt_file(b"bad\0binary").unwrap();

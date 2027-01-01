@@ -1,6 +1,8 @@
 //! Repository in-place format reconciliation (`foo` <-> `foo.e.dotler` / `<token>.ee.dotler`) and orphan cleanup (`tidy`).
 
 mod execute;
+#[cfg(test)]
+mod orphan_tests;
 mod orphans;
 mod planner;
 mod reconcile;

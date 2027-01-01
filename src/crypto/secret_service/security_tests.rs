@@ -9,7 +9,7 @@ use crate::crypto::ExposeSecret;
 use crate::crypto::keyring::KeyringError;
 
 use super::client::{DbusClient, ITEM_IFACE, PROMPT_IFACE, SERVICE_IFACE, SESSION_IFACE};
-use super::tests::{handle_fake_sasl_handshake, read_server_call, send_return};
+use super::fake_server::{handle_fake_sasl_handshake, read_server_call, send_return};
 use super::wire::{
     DbusReader, DbusWriter, Endian, FIELD_ERROR_NAME, FIELD_INTERFACE, FIELD_MEMBER, FIELD_PATH,
     FIELD_REPLY_SERIAL, FIELD_SIGNATURE, MAX_DBUS_CONTAINER_DEPTH, MSG_ERROR, MSG_SIGNAL,

@@ -10,7 +10,7 @@ use crate::core::vault_loader::unlock_vault_if_needed;
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
     EncryptedFile, FullEncryptedFile, VaultKey, is_content_enc_name, is_full_enc_name,
-    strip_content_enc_suffix,
+    parse_fenc_filename_stem, strip_content_enc_suffix,
 };
 use crate::engine::EngineError;
 
@@ -77,6 +77,17 @@ fn decode_full_encrypted_entry(
     rules: &[SelectionRule],
     vault_resolver: &mut InstallVaultResolver<'_>,
 ) -> Result<Option<DecodedInstallEntry>, EngineError> {
+    if rel_path_str.contains('/')
+        || rel_path_str.contains('\\')
+        || parse_fenc_filename_stem(file_name).is_none()
+    {
+        return Err(EngineError::EncryptionMismatch {
+            path: entry_path.to_path_buf(),
+            reason: format!(
+                "Remote repository file '{rel_path_str}' is not a valid flattened '<32-hex>.ee.dotler' archive."
+            ),
+        });
+    }
     let key = vault_resolver.resolve()?;
     let fenc_file = FullEncryptedFile::from_bytes(raw_content)?;
     let (dec_rel, plain_sec) = key.decrypt_full_file(file_name, &fenc_file)?;

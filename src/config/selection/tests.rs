@@ -79,6 +79,10 @@ fn test_selection_rules_invalid_prefixes_and_legacy_syntax_hints() {
         (".env.* enc=full tpl", "+eet .env.*"),
         ("!*.log", "- *.log"),
         ("+ .netrc enc", "+e .netrc"),
+        ("+t .netrc enc", "+et .netrc"),
+        ("+e .netrc tpl", "+et .netrc"),
+        ("+ee .env.* tpl", "+eet .env.*"),
+        ("+t .env.* enc=full", "+eet .env.*"),
     ] {
         let err = parse_selection_rules(legacy_line).expect_err("legacy syntax must fail");
         match err {

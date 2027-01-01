@@ -9,8 +9,7 @@ use crate::config::repo::{
 };
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
-    EncryptedFile, FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIXES, LEGACY_FULL_ENC_SUFFIXES,
-    is_content_enc_name, is_full_enc_name, is_legacy_dotler_archive_bytes,
+    EncryptedFile, FullEncryptedFile, is_legacy_dotler_archive_bytes, is_legacy_enc_name,
     parse_fenc_filename_stem,
 };
 use crate::engine::EngineError;
@@ -153,14 +152,9 @@ pub(super) fn verify_plain_or_legacy_artifact(
     rel_str: &str,
     rules: &[SelectionRule],
 ) -> Result<(), EngineError> {
-    if !is_content_enc_name(rel_str)
-        && !is_full_enc_name(rel_str)
-        && (LEGACY_CONTENT_ENC_SUFFIXES
-            .iter()
-            .any(|s| rel_str.ends_with(s))
-            || LEGACY_FULL_ENC_SUFFIXES
-                .iter()
-                .any(|s| rel_str.ends_with(s)))
+    if entry_path
+        .file_name()
+        .is_some_and(|n| is_legacy_enc_name(&n.to_string_lossy()))
     {
         let bytes = fs::read(entry_path)?;
         if is_legacy_dotler_archive_bytes(&bytes, ctx.expected_vid) {

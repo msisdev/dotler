@@ -4,6 +4,7 @@ use std::path::Path;
 use crate::config::ConfigError;
 
 mod glob;
+mod hints;
 mod parser;
 
 use glob::GlobPattern;

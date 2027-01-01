@@ -9,7 +9,7 @@ use crate::config::repo::{
 };
 use crate::crypto::vault::{
     CONTENT_ENC_SUFFIX, FULL_ENC_SUFFIX, LEGACY_CONTENT_ENC_SUFFIXES, LEGACY_FULL_ENC_SUFFIXES,
-    VaultKey, is_full_enc_name, is_legacy_dotler_archive_bytes, parse_legacy_fenc_filename_stem,
+    VaultKey, is_full_enc_name, is_legacy_dotler_archive_file, parse_legacy_fenc_filename_stem,
 };
 use crate::engine::EngineError;
 use crate::engine::sync::SyncEngine;
@@ -118,19 +118,12 @@ pub(crate) fn detect_orphan_encrypted_artifact(
     vault_key: Option<&VaultKey>,
     expected_vid: Option<&str>,
 ) -> (bool, bool) {
-    if group_repo_dir
-        .join(format!("{rel_path}{CONTENT_ENC_SUFFIX}"))
-        .is_file()
-    {
+    if join_posix_rel(group_repo_dir, &format!("{rel_path}{CONTENT_ENC_SUFFIX}")).is_file() {
         return (true, false);
     }
     for suffix in LEGACY_CONTENT_ENC_SUFFIXES {
-        let legacy_enc = group_repo_dir.join(format!("{rel_path}{suffix}"));
-        if legacy_enc.is_file()
-            && fs::read(&legacy_enc)
-                .ok()
-                .is_some_and(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
-        {
+        let legacy_enc = join_posix_rel(group_repo_dir, &format!("{rel_path}{suffix}"));
+        if is_legacy_dotler_archive_file(&legacy_enc, expected_vid) {
             return (true, false);
         }
     }
@@ -144,17 +137,13 @@ pub(crate) fn detect_orphan_encrypted_artifact(
         }
         for suffix in LEGACY_FULL_ENC_SUFFIXES {
             let legacy_fenc = group_repo_dir.join(format!("{token}{suffix}"));
-            if legacy_fenc.is_file()
-                && fs::read(&legacy_fenc)
-                    .ok()
-                    .is_some_and(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
-            {
+            if is_legacy_dotler_archive_file(&legacy_fenc, expected_vid) {
                 return (true, true);
             }
         }
         return (false, false);
     }
-    if !group_repo_dir.join(rel_path).is_file()
+    if !join_posix_rel(group_repo_dir, rel_path).is_file()
         && group_dir_has_fenc_archive(group_repo_dir, expected_vid)
     {
         return (true, true);
@@ -176,9 +165,7 @@ fn group_dir_has_fenc_archive(group_repo_dir: &Path, expected_vid: Option<&str>)
             return true;
         }
         if parse_legacy_fenc_filename_stem(&name_str).is_some()
-            && fs::read(entry.path())
-                .ok()
-                .is_some_and(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
+            && is_legacy_dotler_archive_file(&entry.path(), expected_vid)
         {
             return true;
         }

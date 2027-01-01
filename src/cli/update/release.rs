@@ -10,6 +10,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::cli::channel::{HOMEBREW_CORE_RELEASE_MARKER, ReleaseMetadata, update_err};
+use crate::config::path_security::strip_windows_file_uri_leading_slash;
 use crate::engine::EngineError;
 
 /// Normalizes a version string or Git tag (`v1.0.0` or `1.0.0`) into bare semver (`1.0.0`).
@@ -167,20 +168,6 @@ fn build_update_http_agent() -> ureq::Agent {
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .into()
-}
-
-fn strip_windows_file_uri_leading_slash(path: &str) -> &str {
-    if let Some(rest) = path.strip_prefix('/') {
-        let bytes = rest.as_bytes();
-        if bytes.len() >= 3
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && matches!(bytes[2], b'/' | b'\\')
-        {
-            return rest;
-        }
-    }
-    path
 }
 
 fn fetch_bytes_from_source(source: &str) -> Result<Vec<u8>, EngineError> {

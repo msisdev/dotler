@@ -60,13 +60,19 @@ fn walk_group_files_iter(
                     }
                     !e.path().strip_prefix(&filter_dir).is_ok_and(|rel| {
                         crate::config::repo::is_delegated_to_subgroup(
-                            &rel.to_string_lossy(),
+                            &crate::config::repo::path_to_slash_string(rel),
                             &delegated,
                         )
                     })
                 })
                 .filter_map(|res| match res {
-                    Ok(entry) if entry.file_type().is_file() => {
+                    Ok(entry)
+                        if entry.file_type().is_file()
+                            && !entry
+                                .file_name()
+                                .to_string_lossy()
+                                .starts_with(crate::config::state::TMP_FILE_PREFIX) =>
+                    {
                         Some(Ok(entry.path().to_path_buf()))
                     }
                     Ok(_) => None,
@@ -79,7 +85,7 @@ fn walk_group_files_iter(
 
 /// Walks all regular files directly owned by `group_name`, pruning subdirectories
 /// delegated to descendant sub-groups and propagating filesystem walk errors.
-pub(super) fn try_walk_group_files(
+pub(crate) fn try_walk_group_files(
     repo_path: &Path,
     repo_cfg: &RepoConfig,
     group_name: &str,

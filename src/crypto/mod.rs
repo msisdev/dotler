@@ -99,8 +99,9 @@ pub use vault::{
     LEGACY_CONTENT_ENC_SUFFIXES, LEGACY_FULL_ENC_SUFFIXES, POLY1305_TAG_LEN, RecoveryMnemonic,
     VAULT_ID_INFO, VAULT_KEY_LEN, VAULT_SLOT_LEN, VaultError, VaultKey, VaultSlot,
     XCHACHA_NONCE_LEN, change_password, init_vault, is_content_enc_name, is_full_enc_name,
-    is_legacy_dotler_archive_bytes, parse_fenc_filename_stem, parse_legacy_fenc_filename_stem,
-    recover_vault, rotate_recovery_slot, strip_content_enc_suffix, strip_legacy_content_enc_suffix,
+    is_legacy_dotler_archive_bytes, is_legacy_dotler_archive_file, is_legacy_enc_name,
+    parse_fenc_filename_stem, parse_legacy_fenc_filename_stem, recover_vault, rotate_recovery_slot,
+    strip_content_enc_suffix, strip_legacy_content_enc_suffix,
 };
 
 #[derive(Debug)]

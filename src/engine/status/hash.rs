@@ -3,11 +3,11 @@
 use std::fs;
 use std::path::Path;
 
-use crate::config::repo::{SelectionMode, render_home_template};
+use crate::config::repo::{SelectionMode, join_posix_rel, render_home_template};
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
     EncryptedFile, FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIXES, LEGACY_FULL_ENC_SUFFIXES,
-    is_legacy_dotler_archive_bytes,
+    is_legacy_dotler_archive_file,
 };
 use crate::engine::EngineError;
 
@@ -26,15 +26,9 @@ pub(super) fn has_legacy_encrypted_archive(ctx: &GroupPlanContext<'_>, rel_path:
         .vault
         .as_ref()
         .map(|v| v.vault_id.as_str());
-    let is_legacy_file = |p: &Path| {
-        p.is_file()
-            && fs::read(p)
-                .map(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
-                .unwrap_or(false)
-    };
     for suffix in LEGACY_CONTENT_ENC_SUFFIXES {
-        let legacy_enc = ctx.group_repo_dir.join(format!("{rel_path}{suffix}"));
-        if is_legacy_file(&legacy_enc) {
+        let legacy_enc = join_posix_rel(ctx.group_repo_dir, &format!("{rel_path}{suffix}"));
+        if is_legacy_dotler_archive_file(&legacy_enc, expected_vid) {
             return true;
         }
     }
@@ -42,7 +36,7 @@ pub(super) fn has_legacy_encrypted_archive(ctx: &GroupPlanContext<'_>, rel_path:
         let token = k.derive_full_enc_token(rel_path);
         LEGACY_FULL_ENC_SUFFIXES.iter().any(|suffix| {
             let legacy_fenc = ctx.group_repo_dir.join(format!("{token}{suffix}"));
-            is_legacy_file(&legacy_fenc)
+            is_legacy_dotler_archive_file(&legacy_fenc, expected_vid)
         })
     })
 }

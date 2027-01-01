@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use crate::config::local::{WalkDir, WalkEntry};
 use crate::config::path_security::resolve_with_existing_ancestors;
 use crate::config::repo::{
-    group_repo_dir, is_delegated_to_subgroup, path_to_slash_string, split_group_root_and_subpath,
-    validate_dir_no_symlinks, validate_rule_pattern,
+    group_repo_dir, is_delegated_to_subgroup, path_to_slash_string, validate_dir_no_symlinks,
+    validate_rule_pattern,
 };
 use crate::config::state::TMP_FILE_PREFIX;
 use crate::crypto::vault::{
@@ -56,16 +56,19 @@ pub(super) fn collect_misplaced_ancestor_targets(
                 continue;
             }
             let fname = entry.file_name().to_string_lossy().to_string();
-            let is_fenc = is_full_enc_name(&fname)
-                || (parse_legacy_fenc_filename_stem(&fname).is_some()
-                    && fs::read(entry.path())
-                        .map(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
-                        .unwrap_or(false));
-            if !is_fenc {
+            let is_current_fenc = is_full_enc_name(&fname);
+            let is_legacy_fenc =
+                !is_current_fenc && parse_legacy_fenc_filename_stem(&fname).is_some();
+            if !is_current_fenc && !is_legacy_fenc {
                 continue;
             }
-            if let Ok(bytes) = fs::read(entry.path())
-                && let Ok(fenc) = FullEncryptedFile::from_bytes(&bytes)
+            let Ok(bytes) = fs::read(entry.path()) else {
+                continue;
+            };
+            if is_legacy_fenc && !is_legacy_dotler_archive_bytes(&bytes, expected_vid) {
+                continue;
+            }
+            if let Ok(fenc) = FullEncryptedFile::from_bytes(&bytes)
                 && let Ok((dec_rel, _)) = key.decrypt_full_file(&fname, &fenc)
             {
                 validate_rule_pattern(&dec_rel)?;
@@ -174,24 +177,13 @@ fn collect_db_candidates(
                 continue;
             }
         }
-        let (mapped_group, mapped_rel) =
-            if ctx.engine.repo_config.groups.contains_key(&r.group_name) {
-                ctx.engine
-                    .repo_config
-                    .resolve_owning_group(&r.group_name, &r.relative_path)
-            } else {
-                let (rec_root, rec_sub_opt) = split_group_root_and_subpath(&r.group_name);
-                if let Some(rec_sub) = rec_sub_opt
-                    && ctx.engine.repo_config.groups.contains_key(rec_root)
-                {
-                    let combined = format!("{rec_sub}/{}", r.relative_path);
-                    ctx.engine
-                        .repo_config
-                        .resolve_owning_group(rec_root, &combined)
-                } else {
-                    continue;
-                }
-            };
+        let Some((mapped_group, mapped_rel)) = ctx
+            .engine
+            .repo_config
+            .resolve_record_owner(&r.group_name, &r.relative_path)
+        else {
+            continue;
+        };
         if mapped_group == ctx.group_name
             && !is_delegated_to_subgroup(&mapped_rel, ctx.delegated_subpaths)
         {

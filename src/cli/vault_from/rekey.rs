@@ -2,19 +2,19 @@
 
 use std::path::Path;
 
-use crate::config::local::{LocalConfig, WalkDir};
+use crate::config::local::LocalConfig;
 use crate::config::repo::{
     RepoConfig, VaultConfig, get_repo_config, update_vault_manifest_section,
 };
 use crate::config::state::write_file_safe;
 use crate::core::vault_loader::{
-    apply_rekey_writes, plan_repo_rekey_writes, unlock_vault_if_needed_with_prompt,
+    apply_rekey_writes, plan_repo_rekey_writes, try_walk_group_files,
+    unlock_vault_if_needed_with_prompt,
 };
 use crate::crypto::SecretString;
 use crate::crypto::vault::{
     EncryptedFile, FullEncryptedFile, VaultKey, VaultSlot, is_content_enc_name, is_full_enc_name,
-    is_legacy_dotler_archive_bytes, parse_legacy_fenc_filename_stem,
-    strip_legacy_content_enc_suffix,
+    is_legacy_dotler_archive_bytes, is_legacy_enc_name,
 };
 use crate::engine::EngineError;
 
@@ -25,45 +25,24 @@ fn repo_has_rekey_candidates(
     old_vid_hex: Option<&str>,
 ) -> Result<bool, EngineError> {
     for g_name in repo_cfg.groups.keys() {
-        let group_dir = crate::config::repo::group_repo_dir(repo_path, g_name);
-        let delegated = repo_cfg.descendant_subpaths(g_name);
-        if !group_dir.is_dir() {
-            continue;
-        }
-        for entry in WalkDir::new(&group_dir)
-            .filter_entry(|e| {
-                if e.depth() == 0 {
-                    return true;
-                }
-                !e.path().strip_prefix(&group_dir).is_ok_and(|rel| {
-                    crate::config::repo::is_delegated_to_subgroup(
-                        &rel.to_string_lossy(),
-                        &delegated,
-                    )
-                })
-            })
-            .filter_map(|e| e.ok())
-        {
-            if !entry.file_type().is_file() {
+        for file_path in try_walk_group_files(repo_path, repo_cfg, g_name)? {
+            let Some(fname) = file_path.file_name().map(|n| n.to_string_lossy()) else {
                 continue;
-            }
-            let fname = entry.file_name().to_string_lossy();
+            };
             if is_content_enc_name(&fname) {
-                let bytes = std::fs::read(entry.path())?;
+                let bytes = std::fs::read(&file_path)?;
                 let enc_file = EncryptedFile::from_bytes(&bytes)?;
                 if enc_file.vault_id != new_vid_bytes {
                     return Ok(true);
                 }
             } else if is_full_enc_name(&fname) {
-                let bytes = std::fs::read(entry.path())?;
+                let bytes = std::fs::read(&file_path)?;
                 let fenc_file = FullEncryptedFile::from_bytes(&bytes)?;
                 if fenc_file.vault_id != new_vid_bytes {
                     return Ok(true);
                 }
-            } else if strip_legacy_content_enc_suffix(&fname).is_some()
-                || parse_legacy_fenc_filename_stem(&fname).is_some()
-            {
-                let bytes = std::fs::read(entry.path())?;
+            } else if is_legacy_enc_name(&fname) {
+                let bytes = std::fs::read(&file_path)?;
                 if is_legacy_dotler_archive_bytes(&bytes, old_vid_hex) {
                     return Ok(true);
                 }

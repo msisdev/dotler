@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::StateError;
+use crate::config::path_security::remove_file_ignore_not_found;
 use crate::config::repo::RepoConfig;
 use crate::config::state::write_file_safe;
 use crate::crypto::ExposeSecret;
@@ -264,11 +265,7 @@ where
 
     // Phase 3: Delete superseded old files only after all manifests have succeeded
     for old_path in stale_to_remove {
-        match fs::remove_file(&old_path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(EngineError::Io(e)),
-        }
+        remove_file_ignore_not_found(&old_path)?;
     }
 
     Ok((rekeyed_count, rotated_repos))

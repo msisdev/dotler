@@ -199,10 +199,18 @@ impl EngineError {
             Self::AtomicReplaceFailed(_) | Self::Io(_) => "IO_ERROR",
             Self::Config(_) => "CONFIG_ERROR",
             Self::State(_) => "STATE_ERROR",
-            Self::Vault(VaultError::VaultIdMismatch { .. }) => "VAULT_ID_MISMATCH",
-            Self::Vault(VaultError::InvalidSecret) => "INVALID_SECRET",
-            Self::Vault(VaultError::WeakPassphrase(_)) => "WEAK_PASSPHRASE",
-            Self::Vault(VaultError::InvalidMnemonic(_)) => "INVALID_MNEMONIC",
+            Self::Vault(VaultError::VaultIdMismatch { .. })
+            | Self::Crypto(CryptoError::Vault(VaultError::VaultIdMismatch { .. })) => {
+                "VAULT_ID_MISMATCH"
+            }
+            Self::Vault(VaultError::InvalidSecret)
+            | Self::Crypto(CryptoError::Vault(VaultError::InvalidSecret)) => "INVALID_SECRET",
+            Self::Vault(VaultError::WeakPassphrase(_))
+            | Self::Crypto(CryptoError::Vault(VaultError::WeakPassphrase(_))) => "WEAK_PASSPHRASE",
+            Self::Vault(VaultError::InvalidMnemonic(_))
+            | Self::Crypto(CryptoError::Vault(VaultError::InvalidMnemonic(_))) => {
+                "INVALID_MNEMONIC"
+            }
             Self::Crypto(_) | Self::Vault(_) => "CRYPTO_ERROR",
             Self::Lock(_) => "LOCK_ERROR",
         }

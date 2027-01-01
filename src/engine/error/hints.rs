@@ -1,6 +1,7 @@
 //! Actionable remediation hints for [`EngineError`] variants.
 
 use crate::config::{ConfigError, LockError, StateError};
+use crate::crypto::CryptoError;
 use crate::crypto::vault::VaultError;
 
 use super::EngineError;
@@ -63,8 +64,8 @@ impl EngineError {
                 "Run 'dotler update' to upgrade dotler to a version that supports this state.db schema.".to_string()
             }
             Self::State(e) => format!("Database operation failed: {e}"),
+            Self::Crypto(CryptoError::Vault(e)) | Self::Vault(e) => vault_error_hint(e),
             Self::Crypto(e) => format!("Cryptographic operation failed: {e}"),
-            Self::Vault(e) => vault_error_hint(e),
             Self::Lock(e) => format!("Lock operation failed: {e}"),
             Self::Io(e) => format!("I/O operation failed: {e}"),
         }

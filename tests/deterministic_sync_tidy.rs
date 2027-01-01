@@ -402,3 +402,81 @@ files = "* enc"
     );
     assert!(!sandbox.home_dir.join(".config/secrets/gone.key").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn test_tidy_purge_blocks_symlink_boundary_escape() {
+    use std::os::unix::fs::symlink;
+
+    let sandbox = SyncTestSandbox::new();
+    let lock = sandbox.acquire_lock();
+
+    let outside_dir = sandbox.root.path().join("outside_tidy_boundary");
+    fs::create_dir_all(&outside_dir).unwrap();
+    let outside_file = outside_dir.join("orphan.conf");
+    fs::write(&outside_file, b"DO_NOT_PURGE_OUTSIDE\n").unwrap();
+
+    let toml = r#"
+[app]
+os-nux = "~/.config/app"
+os-mac = "~/.config/app"
+os-win = "~/.config/app"
+os-bsd = "~/.config/app"
+files = "!*"
+"#;
+    sandbox.write_dotler_toml(toml);
+    let config = RepoConfig::parse(toml).unwrap();
+
+    // Case 1: Ancestor directory inside $HOME swapped with a symlink escaping $HOME.
+    let config_dir = sandbox.home_dir.join(".config");
+    fs::create_dir_all(&config_dir).unwrap();
+    let app_dir = config_dir.join("app");
+    symlink(&outside_dir, &app_dir).unwrap();
+
+    let escaped_orphan = app_dir.join("orphan.conf");
+    sandbox
+        .state_db
+        .upsert_synced_file(&SyncedFileRecord {
+            target_path: escaped_orphan.to_string_lossy().to_string(),
+            repo_label: "default".to_string(),
+            group_name: "app".to_string(),
+            relative_path: "orphan.conf".to_string(),
+            file_hash: "deadbeef".to_string(),
+            updated_at: 1000,
+        })
+        .unwrap();
+
+    let engine = sandbox.sync_engine(&config, None);
+    let err1 = engine
+        .tidy(None, &lock, TidyOrphanPolicy::PurgeFromOs, false)
+        .expect_err("tidy --purge must reject ancestor symlink escaping home boundary");
+    assert_eq!(err1.exit_code(), 3);
+    assert_eq!(err1.error_code(), "SECURITY_BLOCKED");
+    assert_eq!(fs::read(&outside_file).unwrap(), b"DO_NOT_PURGE_OUTSIDE\n");
+    assert!(
+        sandbox
+            .state_db
+            .get_synced_file(&escaped_orphan.to_string_lossy())
+            .unwrap()
+            .is_some()
+    );
+
+    // Case 2: Orphan target file itself swapped with a symlink pointing outside $HOME.
+    fs::remove_file(&app_dir).unwrap();
+    fs::create_dir_all(&app_dir).unwrap();
+    symlink(&outside_file, &escaped_orphan).unwrap();
+
+    let err2 = engine
+        .tidy(None, &lock, TidyOrphanPolicy::PurgeFromOs, false)
+        .expect_err("tidy --purge must reject target symlink escaping home boundary");
+    assert_eq!(err2.exit_code(), 3);
+    assert_eq!(err2.error_code(), "SECURITY_BLOCKED");
+    assert_eq!(fs::read(&outside_file).unwrap(), b"DO_NOT_PURGE_OUTSIDE\n");
+    assert!(
+        sandbox
+            .state_db
+            .get_synced_file(&escaped_orphan.to_string_lossy())
+            .unwrap()
+            .is_some()
+    );
+}

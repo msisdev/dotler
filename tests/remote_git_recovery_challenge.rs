@@ -467,3 +467,165 @@ fn test_list_remote_non_utf8_dotler_toml_aborts() {
         other => panic!("Expected GitError with UTF-8 failure, got: {:?}", other),
     }
 }
+
+#[test]
+fn test_uninstall_remote_preserves_target_and_db_when_recorded_backup_is_missing() {
+    let sandbox = ChallengeSandbox::new();
+    let lock = sandbox.acquire_lock();
+
+    let original_bytes = b"PREEXISTING_USER_CONFIG\n";
+    let target_file = sandbox.write_home_file("keep_me.conf", original_bytes);
+
+    let remote_toml = r#"
+[tool]
+os-nux = "~"
+os-mac = "~"
+os-win = "~"
+os-bsd = "~"
+files = "keep_me.conf"
+"#;
+    let mock_repo = MockGitRepo::new(remote_toml, &[("tool/keep_me.conf", b"REMOTE_CONTENT\n")]);
+    let url = parse_url(&mock_repo.clone_url).unwrap();
+
+    let rep = install_remote(
+        &url,
+        &["tool".to_string()],
+        Some(&sandbox.home_dir),
+        None,
+        &[],
+        &sandbox.state_db,
+        &lock,
+    )
+    .unwrap();
+    assert_eq!(rep.backed_up_files.len(), 1);
+    let backup_path = &rep.backed_up_files[0];
+    assert!(backup_path.is_file());
+
+    // Simulate missing/deleted backup snapshot on disk.
+    fs::remove_file(backup_path).unwrap();
+    assert!(!backup_path.exists());
+
+    let err = uninstall_remote(&["tool".to_string()], &sandbox.state_db, &lock, false)
+        .expect_err("uninstall must fail when a recorded backup file is missing");
+    assert_eq!(err.error_code(), "IO_ERROR");
+    assert!(
+        err.to_string().contains("missing"),
+        "expected missing backup error, got: {err}"
+    );
+
+    // Target file and installed_files record must be preserved, never deleted.
+    assert!(
+        target_file.is_file(),
+        "OS target file must be preserved when its recorded backup is missing"
+    );
+    assert_eq!(fs::read(&target_file).unwrap(), b"REMOTE_CONTENT\n");
+    let rec = sandbox
+        .state_db
+        .get_installed_file(&target_file.to_string_lossy())
+        .unwrap();
+    assert!(
+        rec.is_some(),
+        "installed_files record must remain intact when backup restoration cannot proceed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_uninstall_remote_blocks_symlink_boundary_escape_before_mutation() {
+    use std::os::unix::fs::symlink;
+
+    let sandbox = ChallengeSandbox::new();
+    let lock = sandbox.acquire_lock();
+
+    let outside_dir = sandbox.root.path().join("outside_uninstall_boundary");
+    fs::create_dir_all(&outside_dir).unwrap();
+    let outside_file = outside_dir.join("precious.conf");
+    fs::write(&outside_file, b"DO_NOT_DELETE_OR_OVERWRITE\n").unwrap();
+
+    // Case 1: Parent directory swapped with a symlink escaping $HOME after install.
+    let remote_toml_parent = r#"
+[app]
+os-nux = "~/.config/app"
+os-mac = "~/.config/app"
+os-win = "~/.config/app"
+os-bsd = "~/.config/app"
+files = "precious.conf"
+"#;
+    let mock_repo1 = MockGitRepo::new(
+        remote_toml_parent,
+        &[("app/precious.conf", b"REMOTE_APP_CONF\n")],
+    );
+    let url1 = parse_url(&mock_repo1.clone_url).unwrap();
+    let app_dir = sandbox.home_dir.join(".config/app");
+    install_remote(
+        &url1,
+        &["app".to_string()],
+        Some(&app_dir),
+        None,
+        &[],
+        &sandbox.state_db,
+        &lock,
+    )
+    .unwrap();
+
+    fs::remove_dir_all(&app_dir).unwrap();
+    symlink(&outside_dir, &app_dir).unwrap();
+
+    let err1 = uninstall_remote(&["app".to_string()], &sandbox.state_db, &lock, false)
+        .expect_err("uninstall must reject ancestor symlink escaping home boundary");
+    assert_eq!(err1.exit_code(), 3);
+    assert_eq!(err1.error_code(), "SECURITY_BLOCKED");
+    assert_eq!(
+        fs::read(&outside_file).unwrap(),
+        b"DO_NOT_DELETE_OR_OVERWRITE\n"
+    );
+    assert!(
+        sandbox
+            .state_db
+            .get_installed_file(&app_dir.join("precious.conf").to_string_lossy())
+            .unwrap()
+            .is_some()
+    );
+
+    // Case 2: Target file itself swapped with a symlink pointing outside $HOME.
+    let remote_toml_file = r#"
+[leaf]
+os-nux = "~"
+os-mac = "~"
+os-win = "~"
+os-bsd = "~"
+files = "leaf.conf"
+"#;
+    let mock_repo2 = MockGitRepo::new(remote_toml_file, &[("leaf/leaf.conf", b"LEAF\n")]);
+    let url2 = parse_url(&mock_repo2.clone_url).unwrap();
+    install_remote(
+        &url2,
+        &["leaf".to_string()],
+        Some(&sandbox.home_dir),
+        None,
+        &[],
+        &sandbox.state_db,
+        &lock,
+    )
+    .unwrap();
+
+    let leaf_target = sandbox.home_dir.join("leaf.conf");
+    fs::remove_file(&leaf_target).unwrap();
+    symlink(&outside_file, &leaf_target).unwrap();
+
+    let err2 = uninstall_remote(&["leaf".to_string()], &sandbox.state_db, &lock, false)
+        .expect_err("uninstall must reject target symlink escaping home boundary");
+    assert_eq!(err2.exit_code(), 3);
+    assert_eq!(err2.error_code(), "SECURITY_BLOCKED");
+    assert_eq!(
+        fs::read(&outside_file).unwrap(),
+        b"DO_NOT_DELETE_OR_OVERWRITE\n"
+    );
+    assert!(
+        sandbox
+            .state_db
+            .get_installed_file(&leaf_target.to_string_lossy())
+            .unwrap()
+            .is_some()
+    );
+}

@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::local::{expand_tilde, resolve_home_for_config_path};
+use crate::config::path_security::{normalize_lexical_path, validate_os_target_path_with_home};
 use crate::config::repo::{
     group_matches_filter, group_repo_rel_path, is_symlink, prune_empty_parent_dirs,
 };
@@ -130,6 +131,7 @@ pub fn uninstall_remote_with_observer(
         rollback_installed_record(
             &record,
             &group_base,
+            &home,
             &backups_root,
             state,
             dry_run,
@@ -173,10 +175,7 @@ fn build_uninstall_preview(records: &[InstalledFileRecord]) -> Vec<PlanPreviewEn
         .iter()
         .map(|record| {
             let target = PathBuf::from(&record.target_path);
-            let has_backup = record
-                .backup_path
-                .as_ref()
-                .is_some_and(|bp| Path::new(bp).is_file());
+            let has_backup = record.backup_path.is_some();
             let (os_action, repo_path) = if has_backup {
                 (
                     PlanActionKind::Overwrite,
@@ -203,9 +202,11 @@ fn build_uninstall_preview(records: &[InstalledFileRecord]) -> Vec<PlanPreviewEn
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rollback_installed_record(
     record: &InstalledFileRecord,
     group_base: &Path,
+    home: &Path,
     backups_root: &Path,
     state: &StateDb,
     dry_run: bool,
@@ -213,32 +214,73 @@ fn rollback_installed_record(
     restored_backups: &mut Vec<PathBuf>,
 ) -> Result<(), EngineError> {
     let target = PathBuf::from(&record.target_path);
+    validate_uninstall_target_boundary(&target, group_base, home)?;
+
     let bp = record.backup_path.as_deref().map(PathBuf::from);
-    if let Some(ref backup_path) = bp
-        && backup_path.is_file()
-    {
+    if let Some(ref backup_path) = bp {
+        if !backup_path.is_file() {
+            return Err(EngineError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!(
+                    "Recorded backup file '{}' for '{}' is missing; preserving OS target file and state record instead of deleting it",
+                    backup_path.display(),
+                    target.display()
+                ),
+            )));
+        }
         if !dry_run {
             let backup_bytes = fs::read(backup_path)?;
             write_file_safe(&target, &backup_bytes)?;
             state.remove_installed_file(&record.target_path)?;
-            let _ = fs::remove_file(backup_path);
+            remove_file_ignore_not_found(backup_path)?;
             prune_empty_parent_dirs(backup_path, backups_root);
         }
         restored_backups.push(target);
     } else {
         if !dry_run {
             if target.is_file() || is_symlink(&target) {
-                let _ = fs::remove_file(&target);
+                remove_file_ignore_not_found(&target)?;
             }
             prune_empty_parent_dirs(&target, group_base);
-            if let Some(ref backup_path) = bp {
-                prune_empty_parent_dirs(backup_path, backups_root);
-            }
             state.remove_installed_file(&record.target_path)?;
         }
         removed_files.push(target);
     }
     Ok(())
+}
+
+fn validate_uninstall_target_boundary(
+    target: &Path,
+    group_base: &Path,
+    home: &Path,
+) -> Result<(), EngineError> {
+    let norm_home = normalize_lexical_path(home);
+    let canon_home = fs::canonicalize(home).unwrap_or_else(|_| norm_home.clone());
+    let norm_base = normalize_lexical_path(group_base);
+    let under_home = norm_base.starts_with(&norm_home) || norm_base.starts_with(&canon_home);
+
+    if under_home {
+        validate_os_target_path_with_home(target, home, home)?;
+    } else {
+        if is_symlink(group_base) {
+            return Err(EngineError::HardBlockedPath {
+                path: group_base.to_path_buf(),
+                reason: "target group base directory cannot be a symbolic link".to_string(),
+            });
+        }
+        if group_base.exists() {
+            validate_os_target_path_with_home(target, group_base, home)?;
+        }
+    }
+    Ok(())
+}
+
+fn remove_file_ignore_not_found(path: &Path) -> Result<(), std::io::Error> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 fn resolve_backups_root(state: &StateDb) -> PathBuf {

@@ -4,7 +4,9 @@ use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::config::path_security::resolve_with_existing_ancestors;
+use crate::config::path_security::{
+    normalize_lexical_path, resolve_with_existing_ancestors, validate_os_target_path_with_home,
+};
 use crate::config::repo::{
     evaluate_selection, group_matches_filter, group_repo_dir, is_cwd_group_path, is_symlink,
     parse_selection_rules, prune_empty_parent_dirs, split_group_root_and_subpath,
@@ -55,6 +57,13 @@ pub(super) fn plan_orphan_ops(
         let orphan_path = PathBuf::from(&rec.target_path);
         let group_base =
             resolve_orphan_group_base(engine, &rec.group_name, &rec.relative_path, &orphan_path);
+        if policy == TidyOrphanPolicy::PurgeFromOs {
+            validate_orphan_purge_boundary(
+                &orphan_path,
+                &group_base,
+                &engine.effective_home_dir(),
+            )?;
+        }
         let repo_path = group_repo_dir(&engine.repo_dir, &rec.group_name).join(&rec.relative_path);
         let os_action = match policy {
             TidyOrphanPolicy::PurgeFromOs => PlanActionKind::Delete,
@@ -86,19 +95,57 @@ pub(super) fn execute_orphan_ops(
     policy: TidyOrphanPolicy,
     report: &mut TidyReport,
     observer: &mut dyn CommandObserver,
-) {
+) -> Result<(), EngineError> {
+    let home_dir = engine.effective_home_dir();
     for op in orphan_ops {
         if policy == TidyOrphanPolicy::PurgeFromOs {
+            validate_orphan_purge_boundary(&op.orphan_path, &op.group_base, &home_dir)?;
             if op.orphan_path.is_file() || is_symlink(&op.orphan_path) {
-                let _ = fs::remove_file(&op.orphan_path);
+                remove_file_ignore_not_found(&op.orphan_path)?;
             }
             prune_empty_parent_dirs(&op.orphan_path, &op.group_base);
+            engine.state_db.remove_synced_file(&op.orphan_path_str)?;
             report.removed_os_orphans.push(op.orphan_path);
         } else {
+            engine.state_db.remove_synced_file(&op.orphan_path_str)?;
             report.untracked_kept_orphans.push(op.orphan_path);
         }
-        let _ = engine.state_db.remove_synced_file(&op.orphan_path_str);
         observer.on_file_progress(&op.group_name, &op.group_base, &op.rel_path, None);
+    }
+    Ok(())
+}
+
+fn validate_orphan_purge_boundary(
+    orphan_path: &Path,
+    group_base: &Path,
+    home_dir: &Path,
+) -> Result<(), EngineError> {
+    let norm_home = normalize_lexical_path(home_dir);
+    let canon_home = fs::canonicalize(home_dir).unwrap_or_else(|_| norm_home.clone());
+    let norm_base = normalize_lexical_path(group_base);
+    let under_home = norm_base.starts_with(&norm_home) || norm_base.starts_with(&canon_home);
+
+    if under_home {
+        validate_os_target_path_with_home(orphan_path, home_dir, home_dir)?;
+    } else {
+        if is_symlink(group_base) {
+            return Err(EngineError::HardBlockedPath {
+                path: group_base.to_path_buf(),
+                reason: "orphan group base directory cannot be a symbolic link".to_string(),
+            });
+        }
+        if group_base.exists() {
+            validate_os_target_path_with_home(orphan_path, group_base, home_dir)?;
+        }
+    }
+    Ok(())
+}
+
+fn remove_file_ignore_not_found(path: &Path) -> Result<(), std::io::Error> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
     }
 }
 

@@ -313,3 +313,40 @@ fresh/new.env
         b"REMOTE_ENV=2\n"
     );
 }
+
+#[test]
+fn test_cli_git_clone_strips_staging_dot_git_and_allows_empty_dest() {
+    let sb = CliTestSandbox::new();
+    let remote_toml = r#"[shell]
+os-nux = "~"
+os-mac = "~"
+os-win = "~"
+os-bsd = "~"
+files = ".bashrc"
+"#;
+    let mock_remote = MockBareRepo::new(remote_toml, &[("shell/.bashrc", b"export HI=1\n")]);
+
+    // Pre-create empty destination folder matching derived clone repo name ("repo").
+    let cloned_dir = sb.home_dir.join("repo");
+    fs::create_dir_all(&cloned_dir).unwrap();
+
+    let out = sb
+        .bin_cmd()
+        .current_dir(&sb.home_dir)
+        .args(["git", "clone", &mock_remote.clone_url, "-y"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert!(cloned_dir.join("dotler.toml").is_file());
+    assert!(cloned_dir.join("shell/.bashrc").is_file());
+    assert!(
+        !cloned_dir.join(".git").exists(),
+        "CLI git clone must not retain temporary staging .git directory"
+    );
+}

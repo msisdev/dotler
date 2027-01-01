@@ -365,3 +365,43 @@ files = "state.db"
     assert_eq!(err.exit_code(), 3);
     assert_eq!(err.error_code(), "SECURITY_BLOCKED");
 }
+
+#[test]
+fn test_clone_repo_strips_staging_dot_git_and_allows_existing_empty_dest() {
+    let sandbox = ChallengeSandbox::new();
+    let lock = sandbox.acquire_lock();
+
+    let remote_toml = r#"
+[shell]
+os-nux = "~"
+os-mac = "~"
+os-win = "~"
+os-bsd = "~"
+files = "hello.sh"
+"#;
+    let mock_repo = MockGitRepo::new(remote_toml, &[("shell/hello.sh", b"echo hi\n")]);
+    let url = parse_url(&mock_repo.clone_url).unwrap();
+
+    // 1. Fresh root-manifest clone must not leave a temporary `.git` directory behind.
+    let fresh_dest = sandbox.root.path().join("cloned_clean");
+    let rep1 = clone_repo(&url, &[], None, &fresh_dest, None, None, None, &lock).unwrap();
+    assert_eq!(rep1.destination, fresh_dest);
+    assert!(fresh_dest.join("dotler.toml").is_file());
+    assert!(fresh_dest.join("shell/hello.sh").is_file());
+    assert!(
+        !fresh_dest.join(".git").exists(),
+        "cloned repository must not retain temporary staging .git directory"
+    );
+
+    // 2. Cloning into an existing empty directory must succeed across POSIX and Windows.
+    let empty_dest = sandbox.root.path().join("existing_empty_dest");
+    fs::create_dir_all(&empty_dest).unwrap();
+    let rep2 = clone_repo(&url, &[], None, &empty_dest, None, None, None, &lock).unwrap();
+    assert_eq!(rep2.destination, empty_dest);
+    assert!(empty_dest.join("dotler.toml").is_file());
+    assert!(empty_dest.join("shell/hello.sh").is_file());
+    assert!(
+        !empty_dest.join(".git").exists(),
+        "cloned repository into existing empty dir must not retain staging .git directory"
+    );
+}

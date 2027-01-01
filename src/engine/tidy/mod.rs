@@ -142,7 +142,7 @@ pub fn tidy_groups_with_observer(
         let len = execute_repo_tidy_op(engine, op, &synced_by_target, &mut report)?;
         observer.on_file_progress(&op.group_name, &op.group_base, &op.rel_path, len);
     }
-    execute_orphan_ops(engine, orphan_ops, policy, &mut report, observer);
+    execute_orphan_ops(engine, orphan_ops, policy, &mut report, observer)?;
 
     if has_tidy_changes(&report) {
         observer.finish_progress();

@@ -63,7 +63,7 @@ pub(super) fn execute_repo_tidy_op(
             Ok(Some(len))
         }
         RepoTidyKind::RemoveExcluded { repo_path } => {
-            let _ = fs::remove_file(repo_path);
+            remove_file_ignore_not_found(repo_path)?;
             prune_empty_parent_dirs(repo_path, &op.prune_stop_dir);
             report.removed_from_repo += 1;
             Ok(None)
@@ -73,7 +73,7 @@ pub(super) fn execute_repo_tidy_op(
             target_path_str,
         } => {
             if repo_path.is_file() {
-                fs::remove_file(repo_path)?;
+                remove_file_ignore_not_found(repo_path)?;
             }
             prune_empty_parent_dirs(repo_path, &op.prune_stop_dir);
             engine.state_db.remove_synced_file(target_path_str)?;
@@ -115,7 +115,7 @@ fn finalize_repo_conversion(
     synced_by_target: &HashMap<String, SyncedFileRecord>,
 ) -> Result<(), EngineError> {
     if src_path != dest_path {
-        let _ = fs::remove_file(src_path);
+        remove_file_ignore_not_found(src_path)?;
         prune_empty_parent_dirs(src_path, &op.prune_stop_dir);
     }
     sync_ledger_group_if_needed(
@@ -126,4 +126,12 @@ fn finalize_repo_conversion(
         &op.rel_path,
         false,
     )
+}
+
+fn remove_file_ignore_not_found(path: &Path) -> Result<(), std::io::Error> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }

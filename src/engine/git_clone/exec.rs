@@ -139,13 +139,43 @@ fn promote_staged_clone(
     staging_guard: &mut TempDirGuard,
 ) -> Result<(), EngineError> {
     if manifest_dir == staging_dir {
+        remove_staging_git_dir(&staging_dir.join(".git"))?;
+        if target_dir.exists() {
+            fs::remove_dir(target_dir)?;
+        }
         fs::rename(staging_dir, target_dir)?;
         staging_guard.defuse();
     } else {
         if target_dir.exists() {
-            let _ = fs::remove_dir(target_dir);
+            fs::remove_dir(target_dir)?;
         }
         fs::rename(manifest_dir, target_dir)?;
+    }
+    Ok(())
+}
+
+fn remove_staging_git_dir(git_dir: &Path) -> std::io::Result<()> {
+    if git_dir.is_dir() {
+        #[cfg(not(windows))]
+        fs::remove_dir_all(git_dir)?;
+        #[cfg(windows)]
+        if let Err(err) = fs::remove_dir_all(git_dir) {
+            for entry in crate::config::local::WalkDir::new(git_dir)
+                .into_iter()
+                .flatten()
+            {
+                if let Ok(meta) = fs::symlink_metadata(entry.path()) {
+                    let mut perms = meta.permissions();
+                    if perms.readonly() {
+                        perms.set_readonly(false);
+                        let _ = fs::set_permissions(entry.path(), perms);
+                    }
+                }
+            }
+            fs::remove_dir_all(git_dir).map_err(|_| err)?;
+        }
+    } else if git_dir.exists() {
+        fs::remove_file(git_dir)?;
     }
     Ok(())
 }

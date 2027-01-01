@@ -94,5 +94,6 @@ pub fn rotate_vault_recovery(
         rotated_repos,
         skipped_repos,
         new_mnemonic: new_mnemonic.phrase().to_string(),
+        hint: active.vault_cfg.vault_hint.clone(),
     })
 }

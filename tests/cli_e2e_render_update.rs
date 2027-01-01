@@ -46,10 +46,50 @@ fn test_e2e_non_json_inline_formats_emoji_rules_and_colored_labels() {
     );
     assert!(!vault_ls_stdout.contains("☀️"));
 
+    let extract_note_mnemonic = |stdout: &str, expected_repo: &str, expected_hint: Option<&str>| {
+        let block = stdout
+            .split("---\n")
+            .nth(1)
+            .unwrap_or_else(|| panic!("missing note block delimiters: {stdout}"));
+        assert!(
+            !block.contains("\x1b["),
+            "copyable note block must not contain ANSI escapes: {block:?}"
+        );
+        assert!(
+            block.contains(&format!("Dotler Vault ({expected_repo})\n")),
+            "expected repo title in block: {block}"
+        );
+        assert!(block.contains("Vault ID: "), "missing Vault ID: {block}");
+        assert!(
+            block.contains("Recover: dotler vault recover\n"),
+            "missing Recover line: {block}"
+        );
+        match expected_hint {
+            Some(h) => assert!(
+                block.contains(&format!("Password Hint: {h}\n")),
+                "missing Password Hint '{h}': {block}"
+            ),
+            None => assert!(
+                !block.contains("Password Hint:"),
+                "unexpected Password Hint line: {block}"
+            ),
+        }
+        assert!(
+            stdout.contains("\x1b[38;5;12m\x1b[1mHint:\x1b[0m"),
+            "expected styled Hint: label below note block: {stdout:?}"
+        );
+        block
+            .lines()
+            .find_map(|l| l.strip_prefix("Recovery Mnemonic: "))
+            .unwrap_or_else(|| panic!("missing Recovery Mnemonic line: {block}"))
+            .trim()
+            .to_string()
+    };
+
     // 4. vault init, rotate, recover (non-JSON)
     let mut vault_child = sandbox
         .cmd()
-        .args(["vault", "init", "--password-stdin"])
+        .args(["vault", "init", "--hint", "first pet", "--password-stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -61,16 +101,10 @@ fn test_e2e_non_json_inline_formats_emoji_rules_and_colored_labels() {
     let vault_init_out = vault_child.wait_with_output().unwrap();
     assert_eq!(vault_init_out.status.code(), Some(0));
     let vault_init_stdout = String::from_utf8_lossy(&vault_init_out.stdout);
-    let vault_init_lines: Vec<&str> = vault_init_stdout.lines().collect();
-    assert_eq!(vault_init_lines.len(), 2, "stdout: {vault_init_stdout}");
-    assert!(vault_init_lines[0].starts_with("Vault init done. (id: "));
-    assert!(!vault_init_lines[0].contains("☀️"));
-    assert!(vault_init_lines[1].starts_with("🔑 Recovery mnemonic: "));
-    let init_mnemonic = vault_init_lines[1]
-        .strip_prefix("🔑 Recovery mnemonic: ")
-        .unwrap()
-        .trim()
-        .to_string();
+    let vault_init_first = vault_init_stdout.lines().next().unwrap_or_default();
+    assert!(vault_init_first.starts_with("Vault init done. (id: "));
+    assert!(!vault_init_first.contains("☀️"));
+    let init_mnemonic = extract_note_mnemonic(&vault_init_stdout, "main", Some("first pet"));
 
     let mut rotate_child = sandbox
         .cmd()
@@ -99,21 +133,15 @@ fn test_e2e_non_json_inline_formats_emoji_rules_and_colored_labels() {
         .unwrap();
     assert_eq!(rot_rec_out.status.code(), Some(0));
     let rot_rec_stdout = String::from_utf8_lossy(&rot_rec_out.stdout);
-    let rot_rec_lines: Vec<&str> = rot_rec_stdout.lines().collect();
-    assert_eq!(rot_rec_lines.len(), 2, "stdout: {rot_rec_stdout}");
-    assert!(rot_rec_lines[0].starts_with("☀️ Recovery mnemonic rotation done. (id: "));
-    assert!(rot_rec_lines[1].starts_with("🔑 New recovery mnemonic: "));
-    let rot_rec_mnemonic = rot_rec_lines[1]
-        .strip_prefix("🔑 New recovery mnemonic: ")
-        .unwrap()
-        .trim()
-        .to_string();
+    let rot_rec_first = rot_rec_stdout.lines().next().unwrap_or_default();
+    assert!(rot_rec_first.starts_with("☀️ Recovery mnemonic rotation done. (id: "));
+    let rot_rec_mnemonic = extract_note_mnemonic(&rot_rec_stdout, "main", Some("first pet"));
     assert_ne!(rot_rec_mnemonic, init_mnemonic);
 
     let mut rot_key_child = sandbox
         .cmd()
         .env("DOTLER_PASSPHRASE", "vault_pass_222")
-        .args(["vault", "rotate", "key", "--password-stdin"])
+        .args(["vault", "rotate", "key", "--hint", "", "--password-stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -125,15 +153,9 @@ fn test_e2e_non_json_inline_formats_emoji_rules_and_colored_labels() {
     let rot_key_out = rot_key_child.wait_with_output().unwrap();
     assert_eq!(rot_key_out.status.code(), Some(0));
     let rot_key_stdout = String::from_utf8_lossy(&rot_key_out.stdout);
-    let rot_key_lines: Vec<&str> = rot_key_stdout.lines().collect();
-    assert_eq!(rot_key_lines.len(), 2, "stdout: {rot_key_stdout}");
-    assert!(rot_key_lines[0].starts_with("☀️ Master key rotation done. (id: "));
-    assert!(rot_key_lines[1].starts_with("🔑 New recovery mnemonic: "));
-    let mnemonic = rot_key_lines[1]
-        .strip_prefix("🔑 New recovery mnemonic: ")
-        .unwrap()
-        .trim()
-        .to_string();
+    let rot_key_first = rot_key_stdout.lines().next().unwrap_or_default();
+    assert!(rot_key_first.starts_with("☀️ Master key rotation done. (id: "));
+    let mnemonic = extract_note_mnemonic(&rot_key_stdout, "main", None);
     assert_ne!(mnemonic, rot_rec_mnemonic);
 
     let mut recover_child = sandbox
@@ -143,6 +165,8 @@ fn test_e2e_non_json_inline_formats_emoji_rules_and_colored_labels() {
             "recover",
             "--mnemonic",
             &mnemonic,
+            "--hint",
+            "recovered pet",
             "--password-stdin",
         ])
         .stdin(Stdio::piped())
@@ -156,10 +180,9 @@ fn test_e2e_non_json_inline_formats_emoji_rules_and_colored_labels() {
     let recover_out = recover_child.wait_with_output().unwrap();
     assert_eq!(recover_out.status.code(), Some(0));
     let recover_stdout = String::from_utf8_lossy(&recover_out.stdout);
-    let recover_lines: Vec<&str> = recover_stdout.lines().collect();
-    assert_eq!(recover_lines.len(), 2, "stdout: {recover_stdout}");
-    assert!(recover_lines[0].starts_with("☀️ Vault recovery done. (id: "));
-    assert!(recover_lines[1].starts_with("🔑 New recovery mnemonic: "));
+    let recover_first = recover_stdout.lines().next().unwrap_or_default();
+    assert!(recover_first.starts_with("☀️ Vault recovery done. (id: "));
+    let _recovered_mnemonic = extract_note_mnemonic(&recover_stdout, "main", Some("recovered pet"));
 
     // 5. update --check (non-JSON): no raw JSON, no emoji
     let out_update = sandbox.cmd().args(["update", "--check"]).output().unwrap();

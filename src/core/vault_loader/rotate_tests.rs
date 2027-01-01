@@ -518,6 +518,7 @@ fn test_rotate_reports_redact_new_mnemonic_in_debug_output() {
         rotated_repos: vec!["primary".to_string()],
         skipped_repos: vec![],
         new_mnemonic: secret_phrase.to_string(),
+        hint: Some("my-hint".to_string()),
     };
     let rec_debug = format!("{rec_report:?}");
     assert!(rec_debug.contains("[REDACTED]"));

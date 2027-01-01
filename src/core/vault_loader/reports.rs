@@ -45,6 +45,8 @@ pub struct VaultRotateRecoveryReport {
     pub rotated_repos: Vec<String>,
     pub skipped_repos: Vec<String>,
     pub new_mnemonic: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 impl std::fmt::Debug for VaultRotateRecoveryReport {
@@ -55,6 +57,7 @@ impl std::fmt::Debug for VaultRotateRecoveryReport {
             .field("rotated_repos", &self.rotated_repos)
             .field("skipped_repos", &self.skipped_repos)
             .field("new_mnemonic", &"[REDACTED]")
+            .field("hint", &self.hint)
             .finish()
     }
 }

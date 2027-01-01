@@ -125,7 +125,7 @@ fn handle_vault_recover<W: Write>(
     is_interactive: bool,
     stdout: &mut W,
 ) -> Result<i32, EngineError> {
-    let (_label, repo_path) = resolve_repo_path_with_cwd(local_cfg, cli.repo.as_deref())?;
+    let (label, repo_path) = resolve_repo_path_with_cwd(local_cfg, cli.repo.as_deref())?;
     let manifest_path = repo_path.join("dotler.toml");
     let mut repo_cfg_res = get_repo_config(manifest_path);
     let mut repo_cfg = repo_cfg_res.get()?.clone();
@@ -169,6 +169,7 @@ fn handle_vault_recover<W: Write>(
 
     let data = VaultRecoverReport {
         vault_id,
+        repo: Some(label),
         status: "recovered".to_string(),
         new_mnemonic: new_mnemonic.phrase().to_string(),
         hint: vault_hint,

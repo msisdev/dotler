@@ -124,15 +124,37 @@ fn test_inline_render_formats_and_emoji_rules() {
 
     let vinit = VaultInitReport {
         vault_id: "vid-123".into(),
+        repo: Some("main".into()),
         mnemonic: Some("word1 word2".into()),
-        hint: None,
+        hint: Some("first pet".into()),
     };
+    let vinit_raw = vinit.render_inline();
+    let vinit_block = vinit_raw
+        .split("---\n")
+        .nth(1)
+        .expect("note block delimiter");
+    assert!(
+        !vinit_block.contains("\x1b["),
+        "copyable note block must not contain ANSI escapes: {vinit_block:?}"
+    );
+    assert!(vinit_raw.contains("\x1b[38;5;12m\x1b[1mHint:\x1b[0m"));
     assert_eq!(
-        vinit.render_inline(),
-        "Vault init done. (id: vid-123)\n🔑 Recovery mnemonic: word1 word2"
+        strip_ansi(&vinit_raw),
+        concat!(
+            "Vault init done. (id: vid-123)\n\n",
+            "---\n",
+            "Dotler Vault (main)\n",
+            "Vault ID: vid-123\n",
+            "Recovery Mnemonic: word1 word2\n",
+            "Password Hint: first pet\n",
+            "Recover: dotler vault recover\n",
+            "---\n",
+            "Hint: Save the block above to your personal notes and keep the recovery mnemonic private."
+        )
     );
     let vinit_imp = VaultInitReport {
         vault_id: "vid-123".into(),
+        repo: Some("main".into()),
         mnemonic: None,
         hint: None,
     };
@@ -176,10 +198,21 @@ fn test_inline_render_formats_and_emoji_rules() {
         rotated_repos: vec!["a".into(), "b".into()],
         skipped_repos: vec!["c".into()],
         new_mnemonic: "alpha beta".into(),
+        hint: Some("shared hint".into()),
     };
     assert_eq!(
-        vrotate_rec.render_inline(),
-        "☀️ Recovery mnemonic rotation done. (id: vid-123, 2 rotated, 1 skipped)\n🔑 New recovery mnemonic: alpha beta"
+        strip_ansi(&vrotate_rec.render_inline()),
+        concat!(
+            "☀️ Recovery mnemonic rotation done. (id: vid-123, 2 rotated, 1 skipped)\n\n",
+            "---\n",
+            "Dotler Vault (a, b)\n",
+            "Vault ID: vid-123\n",
+            "Recovery Mnemonic: alpha beta\n",
+            "Password Hint: shared hint\n",
+            "Recover: dotler vault recover\n",
+            "---\n",
+            "Hint: Update your personal notes with the block above; the previous recovery mnemonic is now invalid."
+        )
     );
 
     let vrotate_key = VaultRotateKeyReport {
@@ -194,19 +227,38 @@ fn test_inline_render_formats_and_emoji_rules() {
         hint: None,
     };
     assert_eq!(
-        vrotate_key.render_inline(),
-        "☀️ Master key rotation done. (id: vid-old -> vid-new, 1 rotated, 3 re-keyed)\n🔑 New recovery mnemonic: gamma delta"
+        strip_ansi(&vrotate_key.render_inline()),
+        concat!(
+            "☀️ Master key rotation done. (id: vid-old -> vid-new, 1 rotated, 3 re-keyed)\n\n",
+            "---\n",
+            "Dotler Vault (a)\n",
+            "Vault ID: vid-new\n",
+            "Recovery Mnemonic: gamma delta\n",
+            "Recover: dotler vault recover\n",
+            "---\n",
+            "Hint: Update your personal notes with the block above; the previous recovery mnemonic is now invalid."
+        )
     );
 
     let vrec = VaultRecoverReport {
         vault_id: "vid-999".into(),
+        repo: None,
         status: "recovered".into(),
         new_mnemonic: "new1 new2".into(),
         hint: None,
     };
     assert_eq!(
-        vrec.render_inline(),
-        "☀️ Vault recovery done. (id: vid-999)\n🔑 New recovery mnemonic: new1 new2"
+        strip_ansi(&vrec.render_inline()),
+        concat!(
+            "☀️ Vault recovery done. (id: vid-999)\n\n",
+            "---\n",
+            "Dotler Vault\n",
+            "Vault ID: vid-999\n",
+            "Recovery Mnemonic: new1 new2\n",
+            "Recover: dotler vault recover\n",
+            "---\n",
+            "Hint: Update your personal notes with the block above; the previous recovery mnemonic is now invalid."
+        )
     );
 
     assert_eq!(

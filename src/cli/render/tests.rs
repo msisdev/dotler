@@ -122,15 +122,15 @@ fn test_inline_render_formats_and_emoji_rules() {
         "☀️ Uninstall done. (1 removed, 2 restored)"
     );
 
+    let rule = "────────────────────────────────────────";
     let vinit = VaultInitReport {
         vault_id: "vid-123".into(),
-        repo: Some("main".into()),
         mnemonic: Some("word1 word2".into()),
         hint: Some("first pet".into()),
     };
     let vinit_raw = vinit.render_inline();
     let vinit_block = vinit_raw
-        .split("---\n")
+        .split(&format!("{rule}\n"))
         .nth(1)
         .expect("note block delimiter");
     assert!(
@@ -140,21 +140,27 @@ fn test_inline_render_formats_and_emoji_rules() {
     assert!(vinit_raw.contains("\x1b[38;5;12m\x1b[1mHint:\x1b[0m"));
     assert_eq!(
         strip_ansi(&vinit_raw),
-        concat!(
-            "Vault init done. (id: vid-123)\n\n",
-            "---\n",
-            "Dotler Vault (main)\n",
-            "Vault ID: vid-123\n",
-            "Recovery Mnemonic: word1 word2\n",
-            "Password Hint: first pet\n",
-            "Recover: dotler vault recover\n",
-            "---\n",
-            "Hint: Save the block above to your personal notes and keep the recovery mnemonic private."
+        format!(
+            concat!(
+                "Vault init done. (id: vid-123)\n\n",
+                "{rule}\n",
+                "Dotler Vault\n\n",
+                "Vault ID\n",
+                "vid-123\n\n",
+                "Password Hint\n",
+                "first pet\n\n",
+                "Recovery Mnemonic\n",
+                "word1 word2\n\n",
+                "Recover\n",
+                "dotler vault recover\n",
+                "{rule}\n",
+                "Hint: Save the block above to your personal notes and keep the recovery mnemonic private."
+            ),
+            rule = rule
         )
     );
     let vinit_imp = VaultInitReport {
         vault_id: "vid-123".into(),
-        repo: Some("main".into()),
         mnemonic: None,
         hint: None,
     };
@@ -202,16 +208,23 @@ fn test_inline_render_formats_and_emoji_rules() {
     };
     assert_eq!(
         strip_ansi(&vrotate_rec.render_inline()),
-        concat!(
-            "☀️ Recovery mnemonic rotation done. (id: vid-123, 2 rotated, 1 skipped)\n\n",
-            "---\n",
-            "Dotler Vault (a, b)\n",
-            "Vault ID: vid-123\n",
-            "Recovery Mnemonic: alpha beta\n",
-            "Password Hint: shared hint\n",
-            "Recover: dotler vault recover\n",
-            "---\n",
-            "Hint: Update your personal notes with the block above; the previous recovery mnemonic is now invalid."
+        format!(
+            concat!(
+                "☀️ Recovery mnemonic rotation done. (id: vid-123, 2 rotated, 1 skipped)\n\n",
+                "{rule}\n",
+                "Dotler Vault\n\n",
+                "Vault ID\n",
+                "vid-123\n\n",
+                "Password Hint\n",
+                "shared hint\n\n",
+                "Recovery Mnemonic\n",
+                "alpha beta\n\n",
+                "Recover\n",
+                "dotler vault recover\n",
+                "{rule}\n",
+                "Hint: Update your personal notes with the block above; the previous recovery mnemonic is now invalid."
+            ),
+            rule = rule
         )
     );
 
@@ -228,36 +241,47 @@ fn test_inline_render_formats_and_emoji_rules() {
     };
     assert_eq!(
         strip_ansi(&vrotate_key.render_inline()),
-        concat!(
-            "☀️ Master key rotation done. (id: vid-old -> vid-new, 1 rotated, 3 re-keyed)\n\n",
-            "---\n",
-            "Dotler Vault (a)\n",
-            "Vault ID: vid-new\n",
-            "Recovery Mnemonic: gamma delta\n",
-            "Recover: dotler vault recover\n",
-            "---\n",
-            "Hint: Update your personal notes with the block above; the previous recovery mnemonic is now invalid."
+        format!(
+            concat!(
+                "☀️ Master key rotation done. (id: vid-old -> vid-new, 1 rotated, 3 re-keyed)\n\n",
+                "{rule}\n",
+                "Dotler Vault\n\n",
+                "Vault ID\n",
+                "vid-new\n\n",
+                "Recovery Mnemonic\n",
+                "gamma delta\n\n",
+                "Recover\n",
+                "dotler vault recover\n",
+                "{rule}\n",
+                "Hint: Update your personal notes with the block above; the previous recovery mnemonic is now invalid."
+            ),
+            rule = rule
         )
     );
 
     let vrec = VaultRecoverReport {
         vault_id: "vid-999".into(),
-        repo: None,
         status: "recovered".into(),
         new_mnemonic: "new1 new2".into(),
         hint: None,
     };
     assert_eq!(
         strip_ansi(&vrec.render_inline()),
-        concat!(
-            "☀️ Vault recovery done. (id: vid-999)\n\n",
-            "---\n",
-            "Dotler Vault\n",
-            "Vault ID: vid-999\n",
-            "Recovery Mnemonic: new1 new2\n",
-            "Recover: dotler vault recover\n",
-            "---\n",
-            "Hint: Update your personal notes with the block above; the previous recovery mnemonic is now invalid."
+        format!(
+            concat!(
+                "☀️ Vault recovery done. (id: vid-999)\n\n",
+                "{rule}\n",
+                "Dotler Vault\n\n",
+                "Vault ID\n",
+                "vid-999\n\n",
+                "Recovery Mnemonic\n",
+                "new1 new2\n\n",
+                "Recover\n",
+                "dotler vault recover\n",
+                "{rule}\n",
+                "Hint: Update your personal notes with the block above; the previous recovery mnemonic is now invalid."
+            ),
+            rule = rule
         )
     );
 

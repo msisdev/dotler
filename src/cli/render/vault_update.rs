@@ -6,31 +6,22 @@ use super::{
     styled_hint_label,
 };
 
+const VAULT_NOTE_RULE: &str = "────────────────────────────────────────";
+
 fn render_vault_recovery_note(
     summary: String,
-    repos: &[&str],
     vault_id: &str,
     mnemonic: &str,
     hint: Option<&str>,
     replaces_previous: bool,
 ) -> String {
-    let clean_repos: Vec<&str> = repos
-        .iter()
-        .map(|r| r.trim())
-        .filter(|r| !r.is_empty())
-        .collect();
-    let title = if clean_repos.is_empty() {
-        "Dotler Vault".to_string()
-    } else {
-        format!("Dotler Vault ({})", clean_repos.join(", "))
-    };
-
-    let mut out =
-        format!("{summary}\n\n---\n{title}\nVault ID: {vault_id}\nRecovery Mnemonic: {mnemonic}\n");
+    let mut out = format!("{summary}\n\n{VAULT_NOTE_RULE}\nDotler Vault\n\nVault ID\n{vault_id}\n");
     if let Some(h) = hint.map(str::trim).filter(|h| !h.is_empty()) {
-        out.push_str(&format!("Password Hint: {h}\n"));
+        out.push_str(&format!("\nPassword Hint\n{h}\n"));
     }
-    out.push_str("Recover: dotler vault recover\n---\n");
+    out.push_str(&format!(
+        "\nRecovery Mnemonic\n{mnemonic}\n\nRecover\ndotler vault recover\n{VAULT_NOTE_RULE}\n"
+    ));
 
     let guidance = if replaces_previous {
         "Update your personal notes with the block above; the previous recovery mnemonic is now invalid."
@@ -46,15 +37,7 @@ impl InlineRender for VaultInitReport {
         let summary = format!("Vault init done. (id: {})", self.vault_id);
         match &self.mnemonic {
             Some(m) => {
-                let repos: Vec<&str> = self.repo.iter().map(String::as_str).collect();
-                render_vault_recovery_note(
-                    summary,
-                    &repos,
-                    &self.vault_id,
-                    m,
-                    self.hint.as_deref(),
-                    false,
-                )
+                render_vault_recovery_note(summary, &self.vault_id, m, self.hint.as_deref(), false)
             }
             None => summary,
         }
@@ -92,10 +75,8 @@ impl InlineRender for VaultRotateRecoveryReport {
             self.rotated_repos.len(),
             self.skipped_repos.len(),
         );
-        let repos: Vec<&str> = self.rotated_repos.iter().map(String::as_str).collect();
         render_vault_recovery_note(
             summary,
-            &repos,
             &self.vault_id,
             &self.new_mnemonic,
             self.hint.as_deref(),
@@ -113,10 +94,8 @@ impl InlineRender for VaultRotateKeyReport {
             self.rotated_repos.len(),
             self.rekeyed_files,
         );
-        let repos: Vec<&str> = self.rotated_repos.iter().map(String::as_str).collect();
         render_vault_recovery_note(
             summary,
-            &repos,
             &self.vault_id,
             &self.new_mnemonic,
             self.hint.as_deref(),
@@ -128,10 +107,8 @@ impl InlineRender for VaultRotateKeyReport {
 impl InlineRender for VaultRecoverReport {
     fn render_inline(&self) -> String {
         let summary = format!("☀️ Vault recovery done. (id: {})", self.vault_id);
-        let repos: Vec<&str> = self.repo.iter().map(String::as_str).collect();
         render_vault_recovery_note(
             summary,
-            &repos,
             &self.vault_id,
             &self.new_mnemonic,
             self.hint.as_deref(),

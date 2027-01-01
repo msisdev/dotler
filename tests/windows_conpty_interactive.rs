@@ -591,17 +591,17 @@ mod windows_conpty_tests {
             res.plain_output
         );
         assert!(
-            res.plain_output.contains("Vault ID: "),
+            res.plain_output.contains("Vault ID"),
             "output:\n{}",
             res.plain_output
         );
         assert!(
-            res.plain_output.contains("Recovery Mnemonic: "),
+            res.plain_output.contains("Recovery Mnemonic"),
             "output:\n{}",
             res.plain_output
         );
         assert!(
-            res.plain_output.contains("Recover: dotler vault recover"),
+            res.plain_output.contains("dotler vault recover"),
             "output:\n{}",
             res.plain_output
         );

@@ -112,7 +112,6 @@ pub(crate) fn ensure_repo_vault_in_keyring(
 
 fn try_register_existing_vault<W: Write>(
     existing_vault: &VaultConfig,
-    repo_label: &str,
     args: &VaultInitArgs,
     local_cfg: &LocalConfig,
     cli: &Cli,
@@ -144,7 +143,6 @@ fn try_register_existing_vault<W: Write>(
     )?;
     let data = VaultInitReport {
         vault_id: existing_vault.vault_id.clone(),
-        repo: Some(repo_label.to_string()),
         mnemonic: None,
         hint: existing_vault.vault_hint.clone(),
     };
@@ -163,14 +161,13 @@ pub(super) fn handle_vault_init<W: Write>(
     is_interactive: bool,
     stdout: &mut W,
 ) -> Result<i32, EngineError> {
-    let (label, repo_path) = resolve_repo_path_with_cwd(local_cfg, cli.repo.as_deref())?;
+    let (_label, repo_path) = resolve_repo_path_with_cwd(local_cfg, cli.repo.as_deref())?;
     let manifest_path = repo_path.join("dotler.toml");
     let mut repo_cfg = RepoConfig::load_without_vault_check(&manifest_path)?;
 
     if let Some(ref existing_vault) = repo_cfg.vault {
         if let Some(code) = try_register_existing_vault(
             existing_vault,
-            &label,
             args,
             local_cfg,
             cli,
@@ -218,7 +215,6 @@ pub(super) fn handle_vault_init<W: Write>(
 
     let data = VaultInitReport {
         vault_id,
-        repo: Some(label),
         mnemonic: Some(mnemonic.phrase().to_string()),
         hint: vault_hint,
     };

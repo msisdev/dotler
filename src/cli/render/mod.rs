@@ -41,8 +41,6 @@ pub fn styled_hint_label() -> String {
 pub struct VaultInitReport {
     pub vault_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mnemonic: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
@@ -62,8 +60,6 @@ pub struct VaultFromReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultRecoverReport {
     pub vault_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo: Option<String>,
     pub status: String,
     pub new_mnemonic: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

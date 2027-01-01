@@ -3,8 +3,10 @@
 #[cfg(test)]
 mod tests;
 
+#[cfg(any(test, feature = "test-hooks"))]
 use std::collections::VecDeque;
 use std::io::{self, IsTerminal, Write};
+#[cfg(any(test, feature = "test-hooks"))]
 use std::sync::Mutex;
 
 use crossterm::cursor::MoveToColumn;
@@ -16,6 +18,7 @@ pub const DEFAULT_CONFIRM_TITLE: &str = "Do you want to proceed?";
 pub const CONFIRM_PLACEHOLDER: &str = "yes";
 pub const CONFIRM_CHAR_LIMIT: usize = 3;
 
+#[cfg(any(test, feature = "test-hooks"))]
 static MOCK_CONFIRM_QUEUE: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
 /// Errors emitted while running the inline confirmation prompt.
@@ -95,6 +98,7 @@ impl ConfirmPrompt {
     }
 
     /// Enqueues a mock input line for deterministic testing without a physical TTY.
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn push_mock_input(input: impl Into<String>) {
         MOCK_CONFIRM_QUEUE
             .lock()
@@ -103,6 +107,7 @@ impl ConfirmPrompt {
     }
 
     /// Clears all queued mock confirmation inputs.
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn clear_mock_inputs() {
         MOCK_CONFIRM_QUEUE
             .lock()
@@ -112,13 +117,21 @@ impl ConfirmPrompt {
 
     /// Returns `true` if a mock input or `DOTLER_TEST_CONFIRM_INPUT` environment override is queued.
     pub fn has_mock_or_env_input() -> bool {
-        !MOCK_CONFIRM_QUEUE
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_empty()
-            || std::env::var("DOTLER_TEST_CONFIRM_INPUT").is_ok()
+        #[cfg(any(test, feature = "test-hooks"))]
+        {
+            !MOCK_CONFIRM_QUEUE
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_empty()
+                || std::env::var("DOTLER_TEST_CONFIRM_INPUT").is_ok()
+        }
+        #[cfg(not(any(test, feature = "test-hooks")))]
+        {
+            false
+        }
     }
 
+    #[cfg(any(test, feature = "test-hooks"))]
     fn take_mock_input() -> Option<String> {
         MOCK_CONFIRM_QUEUE
             .lock()
@@ -201,6 +214,11 @@ pub fn confirm_proceed_to<W: Write>(writer: &mut W, title: &str) -> Result<bool,
     confirm_proceed_to_stream(writer, title, io::stdout().is_terminal())
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
+fn take_synthetic_input() -> Option<String> {
+    ConfirmPrompt::take_mock_input().or_else(|| std::env::var("DOTLER_TEST_CONFIRM_INPUT").ok())
+}
+
 /// Runs the inline confirmation prompt writing to a custom writer with explicit output TTY state.
 pub fn confirm_proceed_to_stream<W: Write>(
     writer: &mut W,
@@ -209,9 +227,8 @@ pub fn confirm_proceed_to_stream<W: Write>(
 ) -> Result<bool, ConfirmError> {
     let mut prompt = ConfirmPrompt::new(title);
 
-    if let Some(synthetic) =
-        ConfirmPrompt::take_mock_input().or_else(|| std::env::var("DOTLER_TEST_CONFIRM_INPUT").ok())
-    {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(synthetic) = take_synthetic_input() {
         let (line_str, _) = prompt.render_input_line();
         write!(writer, "\n{}\n{}\n", prompt.title, line_str)?;
         writer.flush()?;

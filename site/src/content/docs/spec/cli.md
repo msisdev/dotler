@@ -12,7 +12,7 @@ Valid before or after any subcommand:
 | `-j`, `--json` | ANSI-free single-line JSON on `stdout`; disables prompts (ignored by `mcp`) |
 | `-d`, `--device <DEVICE>` | Tier 1 device override (rejected on `dotler git clone`) |
 | `-r`, `--repo <LABEL>` | Registered repo label override |
-| `--dry-run` | Simulate without disk or `state.db` writes (`import`, `export`, `tidy`, `git clone/install/uninstall`, and `update`; ignored by `init`, `vault`, and `mcp`) |
+| `--dry-run` | Simulate without disk or `state.db` writes (`import`, `export`, `tidy`, `git clone/install/uninstall`, and `update`; rejected with exit code `2` on mutating `init` and `vault` commands; ignored by read-only commands and `mcp`) |
 | `-h`, `--help` | Print help |
 | `-V`, `--version` | Print version |
 
@@ -75,9 +75,11 @@ printf '%s\n' "$NEW_PASS" | dotler vault recover --mnemonic "w1 ... w12" --passw
 | Command | Options |
 | :--- | :--- |
 | `dotler git ls <URL>` | `[-b\|--branch <BRANCH>]` |
-| `dotler git clone <URL> [GROUP[:ALIAS]...]` | `[-b <BRANCH>] [-y] [-a]` |
+| `dotler git clone <URL> [GROUP[:ALIAS]...]` | `[-b <BRANCH>] [-r <LABEL>] [-y] [-a]` |
 | `dotler git install <URL> <GROUPS...>` | `[-p\|--path <PATH>] [-b <BRANCH>] [-d <DEVICE>] [-y] [-a]` |
 | `dotler git uninstall [GROUPS...]` | `[-y] [-a]` |
+
+Passing `-r <LABEL>` to `dotler git clone` targets an existing registered repository and automatically re-keys encrypted files when the remote and destination vaults differ.
 
 ```sh
 dotler git ls gh:user/dots/work -b main
@@ -97,7 +99,7 @@ dotler git uninstall nvim
 ```sh
 dotler ai
 dotler update --check
-dotler update -y --version v0.10.0
+dotler update -y --version v1.0.0
 ```
 
 ## Remote URL prefixes

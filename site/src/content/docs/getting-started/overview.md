@@ -3,10 +3,6 @@ title: Overview
 description: What dotler is and how it manages dotfiles.
 ---
 
-:::caution[Experimental / Pre-Release]
-`dotler` is under active development and has not been officially released yet. Commands, configuration formats, and behavior may change without notice.
-:::
-
 **dotler** is a dotfile manager.
 
 A dotfile manager collects configuration files (`dotfiles`) scattered across your file system into a single Git repository so you can version, share, and deploy them across your machines.

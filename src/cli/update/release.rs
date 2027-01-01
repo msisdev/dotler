@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::cli::channel::{HOMEBREW_CORE_RELEASE_MARKER, ReleaseMetadata, update_err};
 use crate::engine::EngineError;
 
-/// Normalizes a version string or Git tag (`v0.2.0` or `0.2.0`) into bare semver (`0.2.0`).
+/// Normalizes a version string or Git tag (`v1.0.0` or `1.0.0`) into bare semver (`1.0.0`).
 pub fn normalize_version(raw: &str) -> Result<String, EngineError> {
     let trimmed = raw.trim();
     let bare = trimmed.strip_prefix('v').unwrap_or(trimmed);
@@ -24,7 +24,7 @@ pub fn normalize_version(raw: &str) -> Result<String, EngineError> {
             .any(|c| !(c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '+'))
     {
         return Err(update_err(format!(
-            "Invalid version identifier '{raw}'. Expected semantic version such as 'v0.2.0' or '0.2.0'."
+            "Invalid version identifier '{raw}'. Expected semantic version such as 'v1.0.0' or '1.0.0'."
         )));
     }
     Ok(bare.to_string())
@@ -70,9 +70,31 @@ struct GithubReleasePayload {
     homebrew_core: Option<bool>,
 }
 
+fn is_homebrew_core_env_override() -> bool {
+    #[cfg(any(test, feature = "test-hooks"))]
+    {
+        std::env::var("DOTLER_HOMEBREW_CORE").ok().as_deref() == Some("1")
+    }
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    {
+        false
+    }
+}
+
+fn is_mock_keyring_sandbox() -> bool {
+    #[cfg(any(test, feature = "test-hooks"))]
+    {
+        std::env::var("DOTLER_MOCK_KEYRING").ok().as_deref() == Some("1")
+    }
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    {
+        false
+    }
+}
+
 /// Parses JSON or plain-text release metadata into a normalized [`ReleaseMetadata`].
 pub fn parse_release_metadata(body: &str) -> Result<ReleaseMetadata, EngineError> {
-    let env_core = std::env::var("DOTLER_HOMEBREW_CORE").ok().as_deref() == Some("1");
+    let env_core = is_homebrew_core_env_override();
     let trimmed = body.trim();
     if trimmed.starts_with('{') {
         let parsed: GithubReleasePayload = serde_json::from_str(trimmed)
@@ -204,7 +226,7 @@ pub fn resolve_target_release(
     base_url_override: Option<&str>,
     repo: &str,
 ) -> Result<ReleaseMetadata, EngineError> {
-    let env_core = std::env::var("DOTLER_HOMEBREW_CORE").ok().as_deref() == Some("1");
+    let env_core = is_homebrew_core_env_override();
     if let Some(v) = requested_version {
         return Ok(ReleaseMetadata {
             version: normalize_version(v)?,
@@ -229,7 +251,7 @@ pub fn resolve_target_release(
     }
 
     // Hermetic sandbox guard when no explicit release mirror URL override is provided.
-    if std::env::var("DOTLER_MOCK_KEYRING").ok().as_deref() == Some("1") {
+    if is_mock_keyring_sandbox() {
         return Ok(ReleaseMetadata {
             version: env!("CARGO_PKG_VERSION").to_string(),
             homebrew_core_available: env_core,

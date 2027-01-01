@@ -1,14 +1,12 @@
 <h1 align="center">dotler</h1>
 
-> **Warning: Experimental / Pre-Release**
-> `dotler` is currently under active experimentation and has **not** been officially released yet. Commands, configuration formats, and behavior may change without notice.
-
 `dotler` is a dotfile manager with...
 - selective encryption
 - git sharing
 - built-in AI/MCP tooling
 
 Official documentation & manual: [https://msisdev.github.io/dotler/](https://msisdev.github.io/dotler/)
+Release notes & migration guide: [CHANGELOG.md](CHANGELOG.md)
 
 ## Installation
 
@@ -54,5 +52,7 @@ dotler update [--check] [--version <tag>] [--force] [-y]
 ```
 
 ---
+
+**Compatibility**: `dotler` is a standalone CLI application. SemVer `1.x` guarantees apply to the CLI interface, configuration/manifest/vault formats, and `--json` / MCP contracts; internal Rust library modules are hidden and unstable.
 
 *This project was generated with AI.*

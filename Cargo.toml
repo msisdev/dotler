@@ -1,6 +1,6 @@
 [package]
 name = "dotler"
-version = "0.10.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["Minseob Kim"]
@@ -16,6 +16,10 @@ exclude = [".github/", "site/", "tests/"]
 [[bin]]
 name = "dotler"
 path = "src/main.rs"
+
+[features]
+default = []
+test-hooks = []
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.tar.gz"

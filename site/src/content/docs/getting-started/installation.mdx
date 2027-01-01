@@ -25,7 +25,7 @@ The installer script detects your OS and CPU architecture, downloads the matchin
 Optional environment variables for `install.sh` / `install.ps1`:
 
 - `DOTLER_INSTALL_DIR`: Custom installation directory (default: `~/.local/bin` on Unix, `$HOME\.local\bin` on Windows)
-- `DOTLER_VERSION`: Specific release tag, e.g. `v0.10.0` (default: `latest`)
+- `DOTLER_VERSION`: Specific release tag, e.g. `v1.0.0` (default: `latest`)
 - `DOTLER_LIBC`: Linux C library variant, `musl` (default, static) or `gnu`
 - `DOTLER_REPO`: GitHub `owner/name` override (default: `msisdev/dotler`)
 - `DOTLER_RELEASE_BASE_URL`: Custom release mirror base URL override
@@ -60,7 +60,7 @@ dotler update --check
 dotler update
 
 # Update non-interactively or pin a specific release tag
-dotler update -y --version v0.10.0
+dotler update -y --version v1.0.0
 ```
 
 - **Standalone installs (`~/.local/bin/dotler`)**: Downloads the release archive, checks its `SHA-256` hash, and replaces the binary atomically.

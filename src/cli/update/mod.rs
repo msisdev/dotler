@@ -60,14 +60,21 @@ impl UpdateContext {
     }
 }
 
+fn resolve_exe_path() -> Result<PathBuf, std::io::Error> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Ok(val) = std::env::var("DOTLER_UPDATE_EXE_PATH")
+        && !val.trim().is_empty()
+    {
+        return Ok(PathBuf::from(val));
+    }
+    std::env::current_exe()
+}
+
 fn resolve_update_context(args: &UpdateArgs) -> Result<UpdateContext, EngineError> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let os_info = OsInfo::detect();
 
-    let exe_path = match std::env::var("DOTLER_UPDATE_EXE_PATH") {
-        Ok(val) if !val.trim().is_empty() => PathBuf::from(val),
-        _ => std::env::current_exe()?,
-    };
+    let exe_path = resolve_exe_path()?;
 
     let install_method = detect_install_method(&exe_path, &os_info);
     let repo = std::env::var("DOTLER_REPO")

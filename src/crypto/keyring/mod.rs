@@ -2,8 +2,11 @@ mod platform;
 #[cfg(test)]
 mod tests;
 
+#[cfg(any(test, feature = "test-hooks"))]
 use std::collections::{HashMap, VecDeque};
+#[cfg(any(test, feature = "test-hooks"))]
 use std::sync::Mutex;
+#[cfg(any(test, feature = "test-hooks"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::crypto::{ExposeSecret, SecretString};
@@ -58,19 +61,24 @@ impl KeyringError {
     }
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
 static MOCK_KEYRING: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+#[cfg(any(test, feature = "test-hooks"))]
 static MOCK_EXPLICITLY_DISABLED: AtomicBool = AtomicBool::new(false);
+#[cfg(any(test, feature = "test-hooks"))]
 static MOCK_PROMPT_QUEUE: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
 pub struct OsKeyring;
 
 impl OsKeyring {
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn enable_mock() {
         let mut lock = MOCK_KEYRING.lock().unwrap();
         MOCK_EXPLICITLY_DISABLED.store(false, Ordering::SeqCst);
         *lock = Some(HashMap::new());
     }
 
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn disable_mock() {
         let mut lock = MOCK_KEYRING.lock().unwrap();
         MOCK_EXPLICITLY_DISABLED.store(true, Ordering::SeqCst);
@@ -78,15 +86,29 @@ impl OsKeyring {
         Self::clear_mock_prompt_replies();
     }
 
+    #[cfg(any(test, feature = "test-hooks"))]
+    fn is_env_mock_requested() -> bool {
+        match std::env::var_os("DOTLER_MOCK_KEYRING") {
+            Some(val) => {
+                let s = val.to_string_lossy();
+                let trimmed = s.trim();
+                !trimmed.is_empty() && trimmed != "0"
+            }
+            None => false,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-hooks"))]
     fn ensure_env_mock(lock: &mut Option<HashMap<String, String>>) {
         if lock.is_none()
             && !MOCK_EXPLICITLY_DISABLED.load(Ordering::SeqCst)
-            && std::env::var_os("DOTLER_MOCK_KEYRING").is_some()
+            && Self::is_env_mock_requested()
         {
             *lock = Some(HashMap::new());
         }
     }
 
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn clear_mock() {
         let mut lock = MOCK_KEYRING.lock().unwrap();
         if let Some(map) = lock.as_mut() {
@@ -95,22 +117,36 @@ impl OsKeyring {
         Self::clear_mock_prompt_replies();
     }
 
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn push_mock_prompt_reply(reply: impl Into<String>) {
         MOCK_PROMPT_QUEUE.lock().unwrap().push_back(reply.into());
     }
 
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn clear_mock_prompt_replies() {
         MOCK_PROMPT_QUEUE.lock().unwrap().clear();
     }
 
+    #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) fn take_mock_prompt_reply() -> Option<String> {
         MOCK_PROMPT_QUEUE.lock().unwrap().pop_front()
     }
 
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    pub(crate) fn take_mock_prompt_reply() -> Option<String> {
+        None
+    }
+
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn is_mock_enabled() -> bool {
         let mut lock = MOCK_KEYRING.lock().unwrap();
         Self::ensure_env_mock(&mut lock);
         lock.is_some()
+    }
+
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    pub fn is_mock_enabled() -> bool {
+        false
     }
 
     fn normalize_account(account: Option<&str>) -> &str {
@@ -130,13 +166,15 @@ impl OsKeyring {
 
     pub fn get_account(account: Option<&str>) -> Result<Option<SecretString>, KeyringError> {
         let acct = Self::normalize_account(account);
-        let mut lock = MOCK_KEYRING.lock().unwrap();
-        Self::ensure_env_mock(&mut lock);
-        if let Some(map) = lock.as_ref() {
-            let key = format!("{KEYRING_SERVICE_NAME}:{acct}");
-            return Ok(map.get(&key).map(|v| SecretString::new(v.clone())));
+        #[cfg(any(test, feature = "test-hooks"))]
+        {
+            let mut lock = MOCK_KEYRING.lock().unwrap();
+            Self::ensure_env_mock(&mut lock);
+            if let Some(map) = lock.as_ref() {
+                let key = format!("{KEYRING_SERVICE_NAME}:{acct}");
+                return Ok(map.get(&key).map(|v| SecretString::new(v.clone())));
+            }
         }
-        drop(lock);
 
         Ok(platform::get_password(acct).ok().flatten())
     }
@@ -151,14 +189,16 @@ impl OsKeyring {
 
     pub fn set_account(account: Option<&str>, secret: &SecretString) -> Result<(), KeyringError> {
         let acct = Self::normalize_account(account);
-        let mut lock = MOCK_KEYRING.lock().unwrap();
-        Self::ensure_env_mock(&mut lock);
-        if let Some(map) = lock.as_mut() {
-            let key = format!("{KEYRING_SERVICE_NAME}:{acct}");
-            map.insert(key, secret.expose_secret().to_string());
-            return Ok(());
+        #[cfg(any(test, feature = "test-hooks"))]
+        {
+            let mut lock = MOCK_KEYRING.lock().unwrap();
+            Self::ensure_env_mock(&mut lock);
+            if let Some(map) = lock.as_mut() {
+                let key = format!("{KEYRING_SERVICE_NAME}:{acct}");
+                map.insert(key, secret.expose_secret().to_string());
+                return Ok(());
+            }
         }
-        drop(lock);
 
         platform::set_password(acct, secret.expose_secret())
     }
@@ -192,28 +232,32 @@ impl OsKeyring {
 
     pub fn delete_account(account: Option<&str>) -> Result<(), KeyringError> {
         let acct = Self::normalize_account(account);
-        let mut lock = MOCK_KEYRING.lock().unwrap();
-        Self::ensure_env_mock(&mut lock);
-        if let Some(map) = lock.as_mut() {
-            let key = format!("{KEYRING_SERVICE_NAME}:{acct}");
-            map.remove(&key);
-            return Ok(());
+        #[cfg(any(test, feature = "test-hooks"))]
+        {
+            let mut lock = MOCK_KEYRING.lock().unwrap();
+            Self::ensure_env_mock(&mut lock);
+            if let Some(map) = lock.as_mut() {
+                let key = format!("{KEYRING_SERVICE_NAME}:{acct}");
+                map.remove(&key);
+                return Ok(());
+            }
         }
-        drop(lock);
 
         platform::delete_password(acct)
     }
 
     /// Removes all stored keyring entries matching `vault_ids` and the default fallback slot.
     pub fn delete_all(vault_ids: &[String]) -> Result<(), KeyringError> {
-        let mut lock = MOCK_KEYRING.lock().unwrap();
-        Self::ensure_env_mock(&mut lock);
-        if let Some(map) = lock.as_mut() {
-            let prefix = format!("{KEYRING_SERVICE_NAME}:");
-            map.retain(|k, _| !k.starts_with(&prefix));
-            return Ok(());
+        #[cfg(any(test, feature = "test-hooks"))]
+        {
+            let mut lock = MOCK_KEYRING.lock().unwrap();
+            Self::ensure_env_mock(&mut lock);
+            if let Some(map) = lock.as_mut() {
+                let prefix = format!("{KEYRING_SERVICE_NAME}:");
+                map.retain(|k, _| !k.starts_with(&prefix));
+                return Ok(());
+            }
         }
-        drop(lock);
 
         platform::delete_all_passwords(vault_ids)
     }

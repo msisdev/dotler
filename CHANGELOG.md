@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to `dotler` are documented in this file.
+
+## [1.0.0]
+
+First stable release of `dotler`.
+
+### Compatibility & Stability Policy
+
+Starting with `v1.0.0`, Semantic Versioning (`1.x`) guarantees backward compatibility for:
+
+- CLI subcommands, flags, and process exit codes (`0`–`4`)
+- Repository manifest (`dotler.toml`), local configuration (`~/.config/dotler/config.toml`), and SQLite ledger (`~/.config/dotler/state.db`) schemas
+- Vault encryption formats (`.dotler.enc` content-encrypted and `.dotler.fenc` full-encrypted files, `vault_id`, `password_slot`, and `recovery_slot`)
+- `--json` output envelopes and `dotler mcp` JSON-RPC 2.0 tool schemas
+
+Internal Rust library modules exported from `src/lib.rs` are marked `#[doc(hidden)]` and are implementation details with no public API stability guarantees.
+
+### Breaking Changes from `v0.10.0`
+
+1. **Global `-v` / `--verbose` flag removed**: Use `--json` for structured machine-readable output or `-a` / `--all` on previewable commands (`import`, `export`, `tidy`, `git clone`, `git install`, `git uninstall`) to display every planned file.
+2. **`dotler vault rotate` split into explicit subcommands**: Replace legacy rotation invocations with one of:
+   - `dotler vault rotate password` — rotate the vault passphrase slot
+   - `dotler vault rotate recovery` — rotate the 12-word recovery mnemonic slot
+   - `dotler vault rotate key` — generate a new master key and re-encrypt all repository files
+3. **`dotler git clone -d` / `--device` removed and rejected**: `dotler git clone` copies remote groups into local management without applying a device override. Use `-d` / `--device` on sync commands (`import`, `export`, `status`, `check`, `tidy`) or `dotler git install`.
+4. **`dotler git install -p` / `--path` changed to a single path override**: `-p <PATH>` / `--path <PATH>` now accepts a single target directory path rather than repeatable multi-path overrides.
+5. **Consolidated `--json` `error_code` taxonomy**: Error payloads now emit canonical error codes (including `CONFIG_ERROR`, `CRYPTO_ERROR`, `CLI_ARGS_ERROR`, `LOCK_TIMEOUT`, `VAULT_LOCKED`, `VAULT_ID_MISMATCH`, `INVALID_SECRET`, `LOCAL_EDIT_CONFLICT`, `ENCRYPTION_MISMATCH`, `SECURITY_BLOCKED`, and `IO_ERROR`).
+6. **`--dry-run` rejected on mutating `init` and `vault` commands**: Passing `--dry-run` to `dotler init` or mutating `dotler vault` subcommands (`init`, `from`, `rotate`, `recover`) now fails with exit code `2` instead of being silently ignored.
+
+### Key Improvements & Hardening
+
+- **Cross-platform verification**: Full CI test matrix and live installer / OS keyring smoke tests across Linux, macOS, and Windows (including Windows ConPTY interactive testing).
+- **OS keyring & vault hardening**: macOS Keychain UTF-8 ASCII Base64 secret encoding, 15s command timeouts, and strict ACL handling; Windows Credential Manager atomic in-place overwrite and UTF-8 roundtrip support; test/mock hooks gated behind the Cargo `test-hooks` feature so release binaries never honor mock environment overrides.
+- **Sync & path security**: Windows NTFS junction and symlink boundary escape protection, native path normalization, strict glob syntax validation, encrypted template validation, orphan detection for full-encrypted files, and deferred `tidy` ledger sync until confirmation.
+- **Self-updater & AI/MCP tooling**: Strict SemVer ordering and 30s HTTP timeout in `dotler update`, complete CLI coverage in `dotler ai` briefings, and strict `additionalProperties: false` schema enforcement in `dotler mcp`.

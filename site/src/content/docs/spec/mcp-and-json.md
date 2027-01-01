@@ -25,6 +25,13 @@ Single-line JSON on `stdout`, zero ANSI escape sequences.
 | `location` | `string` | Optional |
 | `hint` | `string` | Yes |
 
+Canonical `error_code` values:
+
+- **Arguments & config (`exit 2`)**: `CLI_ARGS_ERROR`, `CONFIG_ERROR`, `GROUP_NOT_FOUND`, `MISSING_MANIFEST`, `INVALID_URL`, `FILE_NOT_FOUND`, `PAYLOAD_EXCEEDED`, `CONFIRMATION_REQUIRED`, `GIT_ERROR`, `UPDATE_ERROR`, `STATE_ERROR`, `LOCK_ERROR`, `IO_ERROR`
+- **Sync conflicts (`exit 1`)**: `LOCAL_EDIT_CONFLICT`, `ENCRYPTION_MISMATCH`
+- **Security (`exit 3`)**: `SECURITY_BLOCKED`
+- **Vault, crypto & locking (`exit 2` or `exit 4`)**: `LOCK_TIMEOUT`, `VAULT_LOCKED`, `VAULT_ID_MISMATCH`, `INVALID_SECRET`, `WEAK_PASSPHRASE`, `INVALID_MNEMONIC`, `CRYPTO_ERROR`
+
 ### Examples
 
 ```json
@@ -81,4 +88,4 @@ Single-line JSON on `stdout`, zero ANSI escape sequences.
 | `1` | Sync conflict | Local/repo conflict without `--force`, or format mismatch needing `tidy` |
 | `2` | Config / argument error | Invalid flags, TOML error, unknown `os-*`, invalid attribute, missing group, cross-group collision, malformed mnemonic, or I/O error |
 | `3` | Security blocked | `..`, boundary/symlink escape, repo symlink, or `.git` / `~/.config/dotler` target |
-| `4` | Auth / lock error | Wrong passphrase or recovery mnemonic unlock failure, `vault_id` mismatch, missing non-interactive passphrase, or lock timeout |
+| `4` | Auth / lock error | Wrong passphrase or recovery mnemonic unlock failure, `DecryptionFailed`, `PromptCancelled`, `vault_id` mismatch, missing non-interactive passphrase, or lock timeout |

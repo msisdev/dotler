@@ -37,11 +37,20 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all -- --check
 
-      - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Run Clippy (default release features)
+        run: cargo clippy --lib --bins -- -D warnings
+
+      - name: Run Clippy (all targets with test-hooks)
+        run: cargo clippy --all-targets --features test-hooks -- -D warnings
 
       - name: Run tests
-        run: cargo test --locked
+        run: cargo test --locked --features test-hooks
+
+      - name: Check rustdoc
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps
 
       - name: Installer & Live Smoke Test (Linux / macOS)
         if: runner.os != 'Windows'

@@ -2,6 +2,27 @@
 
 All notable changes to `dotler` are documented in this file.
 
+## [1.0.0]
+
+First stable release of `dotler`, locking Semantic Versioning (`1.x`) guarantees after real-world validation of `v0.11.0`.
+
+### Compatibility & Stability Policy
+
+Starting with `v1.0.0`, Semantic Versioning (`1.x`) guarantees backward compatibility for:
+
+- CLI subcommands, flags, and process exit codes (`0`–`4`)
+- Repository manifest (`dotler.toml`), local configuration (`~/.config/dotler/config.toml`), and SQLite ledger (`~/.config/dotler/state.db`) schemas
+- Vault encryption formats (`.e.dotler` content-encrypted and `.ee.dotler` full-encrypted files, `vault_id`, `password_slot`, and `recovery_slot`)
+- `--json` output envelopes and `dotler mcp` JSON-RPC 2.0 tool schemas
+
+Internal Rust library modules exported from `src/lib.rs` are marked `#[doc(hidden)]` and are implementation details with no public API stability guarantees.
+
+### Changes Since `v0.11.0`
+
+- **Error taxonomy**: Wrapped `CryptoError::Vault` errors now emit canonical `--json` error codes (`INVALID_SECRET`, `VAULT_ID_MISMATCH`, `WEAK_PASSPHRASE`, `INVALID_MNEMONIC`) and actionable remediation hints consistently.
+- **Installer & supply-chain hardening**: `install.sh` now fails closed when no SHA-256 verification tool (`sha256sum`, `shasum`, or `openssl`) is available; GitHub Actions workflows pin all external actions to immutable 40-character commit SHAs and serialize `crates.io` publication after GitHub Release completion.
+- **Documentation site**: Updated Starlight documentation theme to Nord and promoted release banner to `v1.0.0`.
+
 ## [0.11.0]
 
 Pre-1.0 release consolidating the `v1.0.0` CLI, configuration, vault, and MCP contracts for real-world validation prior to locking SemVer `1.x`.

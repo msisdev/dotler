@@ -1,6 +1,6 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
-import lucode from 'lucode-starlight';
+import starlightThemeNord from 'starlight-theme-nord';
 
 export default defineConfig({
   site: 'https://msisdev.github.io',
@@ -21,31 +21,10 @@ export default defineConfig({
         baseUrl: 'https://github.com/msisdev/dotler/edit/main/site/',
       },
       customCss: ['./src/styles/custom.css'],
-      head: [
-        {
-          tag: 'script',
-          content:
-            'window.StarlightThemeProvider = window.StarlightThemeProvider || { updatePickers() {} };',
-        },
-      ],
       components: {
         PageTitle: './src/components/PageTitle.astro',
       },
-      plugins: [
-        lucode({
-          warnOverrides: false,
-          docs: {
-            includeAiUtilities: false,
-          },
-          navLinks: [
-            { label: 'Docs', link: '/getting-started/overview/' },
-            { label: 'AI', link: '/ai/how-ai-works/' },
-            { label: 'Capabilities', link: '/capabilities/managing-dotfiles/' },
-            { label: 'Spec', link: '/spec/dotler-toml/' },
-          ],
-          footerText: 'dotler — MIT License · [GitHub](https://github.com/msisdev/dotler)',
-        }),
-      ],
+      plugins: [starlightThemeNord()],
       sidebar: [
         {
           label: 'Getting Started',

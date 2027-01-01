@@ -2,11 +2,9 @@
 title: dotler
 description: A dotfile manager with selective encryption, Git sharing, and built-in AI/MCP tooling.
 template: splash
+banner:
+  content: '<a href="https://github.com/msisdev/dotler/releases">v0.11.0 — Pre-1.0 Release</a>'
 hero:
-  layout: centered
-  announcement:
-    text: v0.11.0 — Pre-1.0 Release
-    link: https://github.com/msisdev/dotler/releases
   title: dotler
   tagline: A dotfile manager with selective encryption, Git sharing, and built-in AI/MCP tooling.
   actions:
@@ -20,10 +18,7 @@ hero:
 ---
 
 import { Card, CardGrid, Tabs, TabItem } from '@astrojs/starlight/components';
-import { ContainerSection } from 'lucode-starlight/components';
 import ImportMapping from '../../components/ImportMapping.astro';
-
-<ContainerSection width="lg">
 
 ## Install
 
@@ -45,10 +40,6 @@ import ImportMapping from '../../components/ImportMapping.astro';
   </TabItem>
 </Tabs>
 
-</ContainerSection>
-
-<ContainerSection width="lg">
-
 ## What it does
 
 <CardGrid>
@@ -65,10 +56,6 @@ import ImportMapping from '../../components/ImportMapping.astro';
     Ships with `dotler ai` briefings, `--json` output, and a built-in MCP server.
   </Card>
 </CardGrid>
-
-</ContainerSection>
-
-<ContainerSection width="lg">
 
 ## How `dotler import` works
 
@@ -125,5 +112,3 @@ Run `dotler export` on another machine to decrypt files, expand `{{ $HOME }}`, a
 <div class="landing-note">
   <em>This project was generated with AI.</em>
 </div>
-
-</ContainerSection>

@@ -1,9 +1,14 @@
+:root {
+  --sl-color-banner-bg: var(--sl-color-accent-low);
+  --sl-color-banner-text: var(--sl-color-white);
+}
+
 .landing-note {
   margin-top: 3rem;
   padding-top: 1.25rem;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--sl-color-hairline);
   font-size: 0.875rem;
-  color: var(--muted-foreground);
+  color: color-mix(in oklab, var(--sl-color-text) 72%, var(--sl-color-bg));
   text-align: center;
 }
 

@@ -167,6 +167,8 @@ fn remove_staging_git_dir(git_dir: &Path) -> std::io::Result<()> {
                 if let Ok(meta) = fs::symlink_metadata(entry.path()) {
                     let mut perms = meta.permissions();
                     if perms.readonly() {
+                        // Windows-only: clear the NTFS read-only attribute on packed `.git/` objects before deletion.
+                        #[allow(clippy::permissions_set_readonly_false)]
                         perms.set_readonly(false);
                         let _ = fs::set_permissions(entry.path(), perms);
                     }

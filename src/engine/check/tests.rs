@@ -246,3 +246,79 @@ fn run_check_validates_in_project_cwd_repo_and_blocks_storage_overlap_and_home_c
     let collision_err = run_check(&ctx_at_home, None, &lock).unwrap_err();
     assert_eq!(collision_err.error_code(), "CONFIG_ERROR");
 }
+
+#[test]
+fn run_check_validates_content_enc_aead_and_template_utf8_when_unlocked() {
+    let _guard = crate::crypto::keyring::MOCK_KEYRING_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::crypto::keyring::OsKeyring::enable_mock();
+    crate::crypto::keyring::OsKeyring::clear_mock();
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home_dir = tmp.path().join("home");
+    let dotler_dir = home_dir.join(".config/dotler");
+    let repo_dir = home_dir.join("dotfiles");
+    fs::create_dir_all(&dotler_dir).unwrap();
+    fs::create_dir_all(repo_dir.join("sec")).unwrap();
+
+    let pass = crate::crypto::SecretString::new("check-enc-tpl-pass".to_string());
+    let (vcfg, vkey, _) = crate::crypto::vault::init_vault(&pass).unwrap();
+    crate::crypto::keyring::OsKeyring::set_for_vault(&vcfg.vault_id, &pass).unwrap();
+
+    fs::write(
+        repo_dir.join("dotler.toml"),
+        format!(
+            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~/.config/sec\"\nos-mac = \"~/.config/sec\"\nos-win = \"~/.config/sec\"\nos-bsd = \"~/.config/sec\"\nfiles = \"app.conf enc tpl\"\n",
+            vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
+        ),
+    )
+    .unwrap();
+
+    let lock_path = dotler_dir.join("dotler.lock");
+    let lock = DotlerLock::new(lock_path.clone())
+        .acquire(Duration::from_millis(500), Duration::from_millis(10))
+        .unwrap();
+
+    let mut local_cfg = LocalConfig::default();
+    local_cfg
+        .repos
+        .insert("main".to_string(), repo_dir.to_string_lossy().to_string());
+    local_cfg.default_repo = Some("main".to_string());
+
+    let mut ctx = CoreContext::with_paths(
+        lock_path,
+        dotler_dir.join("config.toml"),
+        dotler_dir.join("state.db"),
+        Some("main".to_string()),
+        None,
+        false,
+    );
+    ctx.local_config = crate::core::resource::Resource::from_value(local_cfg);
+
+    // 1. Valid UTF-8 `enc tpl` passes `run_check`.
+    let valid_enc = vkey.encrypt_file(b"path = {{ $HOME }}/data\n").unwrap();
+    fs::write(
+        repo_dir.join("sec/app.conf.dotler.enc"),
+        valid_enc.to_bytes(),
+    )
+    .unwrap();
+    assert!(run_check(&ctx, None, &lock).is_ok());
+
+    // 2. Binary/NUL `enc tpl` fails `run_check` with `InvalidTemplateContent`.
+    let bin_enc = vkey.encrypt_file(b"bad\0binary").unwrap();
+    fs::write(repo_dir.join("sec/app.conf.dotler.enc"), bin_enc.to_bytes()).unwrap();
+    let tpl_err = run_check(&ctx, None, &lock).unwrap_err();
+    assert_eq!(tpl_err.error_code(), "CONFIG_ERROR");
+
+    // 3. Tampered AEAD ciphertext with intact `vault_id` header fails with `EncryptionMismatch`.
+    let mut tampered = valid_enc.to_bytes();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0xff;
+    fs::write(repo_dir.join("sec/app.conf.dotler.enc"), tampered).unwrap();
+    let aead_err = run_check(&ctx, None, &lock).unwrap_err();
+    assert_eq!(aead_err.error_code(), "ENCRYPTION_MISMATCH");
+
+    crate::crypto::keyring::OsKeyring::clear_mock();
+    crate::crypto::keyring::OsKeyring::disable_mock();
+}

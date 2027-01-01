@@ -221,3 +221,24 @@ fn test_glob_pattern_linear_time_on_adversarial_repeated_wildcards() {
             .matches(r"a\b\init.lua")
     );
 }
+
+#[test]
+fn test_malformed_glob_syntax_rejected_fail_fast() {
+    for invalid in [
+        "***",
+        "foo/***/*.conf",
+        "a**b",
+        "foo[bar",
+        "!***",
+        "!foo[bar",
+        "a**b enc",
+    ] {
+        assert!(
+            matches!(
+                parse_selection_rules(invalid),
+                Err(ConfigError::InvalidSelectionAttribute { .. })
+            ),
+            "expected malformed glob '{invalid}' to fail parsing"
+        );
+    }
+}

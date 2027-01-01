@@ -2,7 +2,7 @@
 
 mod hash;
 mod os_candidates;
-mod reconcile;
+pub(crate) mod reconcile;
 mod repo_candidates;
 #[cfg(test)]
 mod tests;

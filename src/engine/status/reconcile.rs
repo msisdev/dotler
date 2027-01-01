@@ -7,7 +7,10 @@ use crate::config::repo::{
     SelectionMode, SelectionRule, evaluate_selection, join_posix_rel, unrender_home_template,
     validate_os_target_path_with_home,
 };
-use crate::crypto::vault::{CONTENT_ENC_SUFFIX, FULL_ENC_SUFFIX};
+use crate::crypto::vault::{
+    CONTENT_ENC_SUFFIX, FULL_ENC_SUFFIX, LEGACY_CONTENT_ENC_SUFFIX, LEGACY_FULL_ENC_SUFFIX,
+    VaultKey, is_full_enc_name, is_legacy_dotler_archive_bytes, parse_legacy_fenc_filename_stem,
+};
 use crate::engine::EngineError;
 use crate::engine::sync::SyncEngine;
 
@@ -109,16 +112,94 @@ pub(super) fn build_file_plan(
     }))
 }
 
+pub(crate) fn detect_orphan_encrypted_artifact(
+    group_repo_dir: &Path,
+    rel_path: &str,
+    vault_key: Option<&VaultKey>,
+    expected_vid: Option<&str>,
+) -> (bool, bool) {
+    if group_repo_dir
+        .join(format!("{rel_path}{CONTENT_ENC_SUFFIX}"))
+        .is_file()
+    {
+        return (true, false);
+    }
+    let legacy_enc = group_repo_dir.join(format!("{rel_path}{LEGACY_CONTENT_ENC_SUFFIX}"));
+    if legacy_enc.is_file()
+        && fs::read(&legacy_enc)
+            .ok()
+            .is_some_and(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
+    {
+        return (true, false);
+    }
+    if let Some(vk) = vault_key {
+        let token = vk.derive_full_enc_token(rel_path);
+        if group_repo_dir
+            .join(format!("{token}{FULL_ENC_SUFFIX}"))
+            .is_file()
+        {
+            return (true, true);
+        }
+        let legacy_fenc = group_repo_dir.join(format!("{token}{LEGACY_FULL_ENC_SUFFIX}"));
+        if legacy_fenc.is_file()
+            && fs::read(&legacy_fenc)
+                .ok()
+                .is_some_and(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
+        {
+            return (true, true);
+        }
+        return (false, false);
+    }
+    if !group_repo_dir.join(rel_path).is_file()
+        && group_dir_has_fenc_archive(group_repo_dir, expected_vid)
+    {
+        return (true, true);
+    }
+    (false, false)
+}
+
+fn group_dir_has_fenc_archive(group_repo_dir: &Path, expected_vid: Option<&str>) -> bool {
+    let Ok(entries) = fs::read_dir(group_repo_dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
+            continue;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if is_full_enc_name(&name_str) {
+            return true;
+        }
+        if parse_legacy_fenc_filename_stem(&name_str).is_some()
+            && fs::read(entry.path())
+                .ok()
+                .is_some_and(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn build_orphan_plan(
     ctx: &GroupPlanContext<'_>,
     rel_path: String,
     target_os_path: PathBuf,
     db_hash: Option<String>,
 ) -> FileActionPlan {
-    let orphan_is_encrypted = ctx
-        .group_repo_dir
-        .join(format!("{rel_path}{CONTENT_ENC_SUFFIX}"))
-        .is_file();
+    let expected_vid = ctx
+        .engine
+        .repo_config
+        .vault
+        .as_ref()
+        .map(|v| v.vault_id.as_str());
+    let (orphan_is_encrypted, orphan_is_full_encrypted) = detect_orphan_encrypted_artifact(
+        ctx.group_repo_dir,
+        &rel_path,
+        ctx.engine.vault_key,
+        expected_vid,
+    );
     FileActionPlan {
         repo_label: ctx.engine.repo_label.clone(),
         group_name: ctx.group_name.to_string(),
@@ -127,7 +208,7 @@ fn build_orphan_plan(
         target_os_path,
         status: FileSyncStatus::Orphaned,
         is_encrypted: orphan_is_encrypted,
-        is_full_encrypted: false,
+        is_full_encrypted: orphan_is_full_encrypted,
         is_template: false,
         os_hash: None,
         repo_hash: None,

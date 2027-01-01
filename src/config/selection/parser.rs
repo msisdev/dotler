@@ -1,7 +1,22 @@
 use crate::config::ConfigError;
 use crate::config::path_security::validate_rule_pattern;
 
+use super::glob::GlobPattern;
 use super::{SelectionMode, SelectionRule};
+
+fn validate_glob_syntax(pattern: &str, line_no: usize) -> Result<(), ConfigError> {
+    let trimmed = pattern.trim_start_matches("./").trim_end_matches('/');
+    let raw_ok = GlobPattern::new(pattern).is_ok();
+    let trimmed_ok = trimmed.is_empty() || trimmed == pattern || GlobPattern::new(trimmed).is_ok();
+    if !raw_ok || !trimmed_ok {
+        return Err(invalid_attr(
+            pattern,
+            line_no,
+            "Invalid glob pattern syntax (e.g. '***', embedded '**', or unclosed '['). Use valid '*', '**', '?', or '[...]' syntax.",
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParsedEncKind {
@@ -53,6 +68,7 @@ fn parse_exclude_rule(
         1 => {
             let pattern = tokens[0].to_string();
             validate_rule_pattern(&pattern)?;
+            validate_glob_syntax(&pattern, line_no)?;
             Ok(SelectionRule::new(pattern, SelectionMode::Exclude, line_no))
         }
         _ => {
@@ -165,6 +181,7 @@ fn parse_include_rule(trimmed: &str, line_no: usize) -> Result<SelectionRule, Co
         1 => {
             let pattern = tokens[0].to_string();
             validate_rule_pattern(&pattern)?;
+            validate_glob_syntax(&pattern, line_no)?;
             Ok(SelectionRule::new(
                 pattern,
                 SelectionMode::PlaintextInclude,
@@ -174,6 +191,7 @@ fn parse_include_rule(trimmed: &str, line_no: usize) -> Result<SelectionRule, Co
         2 | 3 => {
             let pattern = tokens[0].to_string();
             validate_rule_pattern(&pattern)?;
+            validate_glob_syntax(&pattern, line_no)?;
             let mode = parse_selection_attributes(&tokens[1..], line_no)?;
             Ok(SelectionRule::new(pattern, mode, line_no))
         }

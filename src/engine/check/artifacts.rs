@@ -128,6 +128,19 @@ pub(super) fn verify_content_enc_artifact(
                     ),
                 })?;
             require_matching_vault_id(entry_path, rel_str, &enc_file.vault_id, ctx.expected_vid)?;
+            if let Some(vk) = ctx.optional_vault_key {
+                let plain =
+                    vk.decrypt_file(&enc_file)
+                        .map_err(|_| EngineError::EncryptionMismatch {
+                            path: entry_path.to_path_buf(),
+                            reason: format!(
+                                "Repository file '{rel_str}' failed authenticated decryption. Run 'dotler import --force' to re-encrypt."
+                            ),
+                        })?;
+                if mode.is_template() {
+                    render_home_template(plain.expose_secret(), ctx.home_dir, clean_rel)?;
+                }
+            }
         }
     }
     Ok(())

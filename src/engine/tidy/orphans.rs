@@ -10,10 +10,10 @@ use crate::config::repo::{
     parse_selection_rules, prune_empty_parent_dirs, split_group_root_and_subpath,
 };
 use crate::config::state::{DotlerLockGuard, SyncedFileRecord};
-use crate::crypto::vault::CONTENT_ENC_SUFFIX;
 use crate::engine::EngineError;
 use crate::engine::check::{FileSyncStatus, plan};
 use crate::engine::observer::{CommandObserver, PlanActionKind, PlanDirection, PlanPreviewEntry};
+use crate::engine::status::reconcile::detect_orphan_encrypted_artifact;
 use crate::engine::sync::SyncEngine;
 
 use super::planner::PlannedOrphanOp;
@@ -157,9 +157,17 @@ fn should_skip_encrypted_orphan(engine: &SyncEngine, rec: &SyncedFileRecord) -> 
             (None, rec.relative_path.clone())
         }
     };
-    let enc_repo_exists = group_repo_dir(&engine.repo_dir, &rec.group_name)
-        .join(format!("{}{CONTENT_ENC_SUFFIX}", rec.relative_path))
-        .is_file();
+    let expected_vid = engine
+        .repo_config
+        .vault
+        .as_ref()
+        .map(|v| v.vault_id.as_str());
+    let (enc_repo_exists, _) = detect_orphan_encrypted_artifact(
+        &group_repo_dir(&engine.repo_dir, &rec.group_name),
+        &rec.relative_path,
+        engine.vault_key,
+        expected_vid,
+    );
     let rule_is_encrypted = owner_group.is_some_and(|g_name| {
         engine
             .repo_config

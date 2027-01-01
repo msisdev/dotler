@@ -182,15 +182,31 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Generate structured release notes from commit history
+      - name: Generate structured release notes from CHANGELOG or commit history
         run: |
           CURRENT_TAG="${GITHUB_REF_NAME}"
+          VERSION="${CURRENT_TAG#v}"
           PREV_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -Fxv "${CURRENT_TAG}" | head -n 1 || true)"
 
-          if [ -n "${PREV_TAG}" ]; then
-            RANGE="${PREV_TAG}..${CURRENT_TAG}"
-          else
-            RANGE="${CURRENT_TAG}"
+          CHANGELOG_SECTION=""
+          if [ -f CHANGELOG.md ]; then
+            CHANGELOG_SECTION="$(awk -v prefix="## [${VERSION}]" '
+              BEGIN { capture = 0; plen = length(prefix); started = 0; n = 0 }
+              substr($0, 1, plen) == prefix && (length($0) == plen || substr($0, plen + 1, 1) ~ /[[:space:]]/) {
+                capture = 1
+                next
+              }
+              capture && /^## \[/ { exit }
+              capture {
+                if (!started && $0 ~ /^[[:space:]]*$/) next
+                started = 1
+                lines[++n] = $0
+              }
+              END {
+                while (n > 0 && lines[n] ~ /^[[:space:]]*$/) n--
+                for (i = 1; i <= n; i++) print lines[i]
+              }
+            ' CHANGELOG.md)"
           fi
 
           FEAT=""
@@ -198,70 +214,77 @@ jobs:
           REFACTOR=""
           OTHER=""
 
-          while IFS=$'\t' read -r HASH SUBJECT || [ -n "${HASH}" ]; do
-            [ -z "${HASH}" ] && continue
-            case "${HASH}" in
-              6350b5f*|8a87a3d*)
-                continue
-                ;;
-            esac
-            case "${SUBJECT}" in
-              Merge\ *|Revert\ *|*\(infra\):*|docs*|test*|chore*|ci*)
-                continue
-                ;;
-              feat\(*\):*)
-                SCOPE="${SUBJECT#feat(}"; SCOPE="${SCOPE%%):*}"
-                DESC="${SUBJECT#feat(${SCOPE}): }"
-                FEAT="${FEAT}- **${SCOPE}**: ${DESC} (\`${HASH}\`)"$'\n'
-                ;;
-              feat:*)
-                DESC="${SUBJECT#feat: }"
-                FEAT="${FEAT}- ${DESC} (\`${HASH}\`)"$'\n'
-                ;;
-              fix\(*\):*)
-                SCOPE="${SUBJECT#fix(}"; SCOPE="${SCOPE%%):*}"
-                DESC="${SUBJECT#fix(${SCOPE}): }"
-                FIX="${FIX}- **${SCOPE}**: ${DESC} (\`${HASH}\`)"$'\n'
-                ;;
-              fix:*)
-                DESC="${SUBJECT#fix: }"
-                FIX="${FIX}- ${DESC} (\`${HASH}\`)"$'\n'
-                ;;
-              refactor\(*\):*|perf\(*\):*)
-                TYPE="${SUBJECT%%(*}"
-                SCOPE="${SUBJECT#${TYPE}(}"; SCOPE="${SCOPE%%):*}"
-                DESC="${SUBJECT#${TYPE}(${SCOPE}): }"
-                REFACTOR="${REFACTOR}- **${SCOPE}**: ${DESC} (\`${HASH}\`)"$'\n'
-                ;;
-              refactor:*|perf:*)
-                TYPE="${SUBJECT%%:*}"
-                DESC="${SUBJECT#${TYPE}: }"
-                REFACTOR="${REFACTOR}- ${DESC} (\`${HASH}\`)"$'\n'
-                ;;
-              *)
-                OTHER="${OTHER}- ${SUBJECT} (\`${HASH}\`)"$'\n'
-                ;;
-            esac
-          done < <(git log "${RANGE}" --no-merges --pretty=tformat:$'%h\t%s')
+          if [ -z "${CHANGELOG_SECTION}" ]; then
+            if [ -n "${PREV_TAG}" ]; then
+              RANGE="${PREV_TAG}..${CURRENT_TAG}"
+            else
+              RANGE="${CURRENT_TAG}"
+            fi
+
+            while IFS=$'\t' read -r HASH SUBJECT || [ -n "${HASH}" ]; do
+              [ -z "${HASH}" ] && continue
+              case "${SUBJECT}" in
+                Merge\ *|Revert\ *|*\(infra\):*|docs*|test*|chore*|ci*)
+                  continue
+                  ;;
+                feat\(*\):*)
+                  SCOPE="${SUBJECT#feat(}"; SCOPE="${SCOPE%%):*}"
+                  DESC="${SUBJECT#feat(${SCOPE}): }"
+                  FEAT="${FEAT}- **${SCOPE}**: ${DESC} (\`${HASH}\`)"$'\n'
+                  ;;
+                feat:*)
+                  DESC="${SUBJECT#feat: }"
+                  FEAT="${FEAT}- ${DESC} (\`${HASH}\`)"$'\n'
+                  ;;
+                fix\(*\):*)
+                  SCOPE="${SUBJECT#fix(}"; SCOPE="${SCOPE%%):*}"
+                  DESC="${SUBJECT#fix(${SCOPE}): }"
+                  FIX="${FIX}- **${SCOPE}**: ${DESC} (\`${HASH}\`)"$'\n'
+                  ;;
+                fix:*)
+                  DESC="${SUBJECT#fix: }"
+                  FIX="${FIX}- ${DESC} (\`${HASH}\`)"$'\n'
+                  ;;
+                refactor\(*\):*|perf\(*\):*)
+                  TYPE="${SUBJECT%%(*}"
+                  SCOPE="${SUBJECT#${TYPE}(}"; SCOPE="${SCOPE%%):*}"
+                  DESC="${SUBJECT#${TYPE}(${SCOPE}): }"
+                  REFACTOR="${REFACTOR}- **${SCOPE}**: ${DESC} (\`${HASH}\`)"$'\n'
+                  ;;
+                refactor:*|perf:*)
+                  TYPE="${SUBJECT%%:*}"
+                  DESC="${SUBJECT#${TYPE}: }"
+                  REFACTOR="${REFACTOR}- ${DESC} (\`${HASH}\`)"$'\n'
+                  ;;
+                *)
+                  OTHER="${OTHER}- ${SUBJECT} (\`${HASH}\`)"$'\n'
+                  ;;
+              esac
+            done < <(git log "${RANGE}" --no-merges --pretty=tformat:$'%h\t%s')
+          fi
 
           {
             echo "## What's Changed in ${CURRENT_TAG}"
             echo ""
-            if [ -n "${FEAT}" ]; then
-              echo "### Features (\`feat\`)"
-              printf "%s\n" "${FEAT}"
-            fi
-            if [ -n "${FIX}" ]; then
-              echo "### Bug Fixes (\`fix\`)"
-              printf "%s\n" "${FIX}"
-            fi
-            if [ -n "${REFACTOR}" ]; then
-              echo "### Refactoring & Performance (\`refactor\` / \`perf\`)"
-              printf "%s\n" "${REFACTOR}"
-            fi
-            if [ -n "${OTHER}" ]; then
-              echo "### Other Changes"
-              printf "%s\n" "${OTHER}"
+            if [ -n "${CHANGELOG_SECTION}" ]; then
+              printf "%s\n\n" "${CHANGELOG_SECTION}"
+            else
+              if [ -n "${FEAT}" ]; then
+                echo "### Features (\`feat\`)"
+                printf "%s\n" "${FEAT}"
+              fi
+              if [ -n "${FIX}" ]; then
+                echo "### Bug Fixes (\`fix\`)"
+                printf "%s\n" "${FIX}"
+              fi
+              if [ -n "${REFACTOR}" ]; then
+                echo "### Refactoring & Performance (\`refactor\` / \`perf\`)"
+                printf "%s\n" "${REFACTOR}"
+              fi
+              if [ -n "${OTHER}" ]; then
+                echo "### Other Changes"
+                printf "%s\n" "${OTHER}"
+              fi
             fi
             if [ -n "${PREV_TAG}" ]; then
               echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${CURRENT_TAG}"

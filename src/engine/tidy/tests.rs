@@ -377,12 +377,16 @@ fn tidy_purge_on_cwd_group_isolates_other_projects_and_prunes_empty_subdirs() {
 #[test]
 fn tidy_cancellation_preserves_state_db_on_hierarchy_noop_reassignment() {
     let env = TidyTestEnv::new();
-    let target_os = env.home_dir.join("notes/sleep/log.md");
-    let excluded_repo = env.repo_dir.join("notes/drop.md");
+    let target_os = env.home_dir.join("notes").join("sleep").join("log.md");
+    let excluded_repo = env.repo_dir.join("notes").join("drop.md");
     fs::create_dir_all(target_os.parent().unwrap()).unwrap();
-    fs::create_dir_all(env.repo_dir.join("notes/sleep")).unwrap();
+    fs::create_dir_all(env.repo_dir.join("notes").join("sleep")).unwrap();
     fs::write(&target_os, b"sleep-log\n").unwrap();
-    fs::write(env.repo_dir.join("notes/sleep/log.md"), b"sleep-log\n").unwrap();
+    fs::write(
+        env.repo_dir.join("notes").join("sleep").join("log.md"),
+        b"sleep-log\n",
+    )
+    .unwrap();
     fs::write(&excluded_repo, b"drop-me\n").unwrap();
 
     env.state_db
@@ -440,7 +444,7 @@ fn tidy_skip_encrypted_preserves_full_enc_orphans() {
     let pass = crate::crypto::SecretString::new("skip-fenc-orphan-pass".to_string());
     let (vcfg, vkey, _) = crate::crypto::vault::init_vault(&pass).unwrap();
 
-    let sec_os = env.home_dir.join(".config/sec/api.key");
+    let sec_os = env.home_dir.join(".config").join("sec").join("api.key");
     fs::create_dir_all(sec_os.parent().unwrap()).unwrap();
     fs::create_dir_all(env.repo_dir.join("sec")).unwrap();
     fs::write(&sec_os, b"secret-key\n").unwrap();

@@ -72,7 +72,7 @@ os-nux = "~/.config/nvim"
 os-mac = "~/.config/nvim"
 os-win = "~/.config/nvim"
 os-bsd = "~/.config/nvim"
-files = "init.lua"
+files = "+ init.lua"
 
 [ssh]
 os-nux = "~/.ssh"
@@ -80,8 +80,8 @@ os-mac = "~/.ssh"
 os-win = "~/.ssh"
 os-bsd = "~/.ssh"
 files = """
-id_ed25519 enc
-*.key enc=full
++e  id_ed25519
++ee *.key
 """
 
 [mixed]
@@ -90,8 +90,8 @@ os-mac = "~/.config/mixed"
 os-win = "~/.config/mixed"
 os-bsd = "~/.config/mixed"
 files = """
-public.conf
-secret.env enc
++  public.conf
++e secret.env
 """
 "#,
     );
@@ -127,13 +127,8 @@ secret.env enc
         .output()
         .unwrap();
     assert_eq!(initial_imp.status.code(), Some(0));
-    assert!(sandbox.repo_dir.join("ssh/id_ed25519.dotler.enc").is_file());
-    assert!(
-        sandbox
-            .repo_dir
-            .join("mixed/secret.env.dotler.enc")
-            .is_file()
-    );
+    assert!(sandbox.repo_dir.join("ssh/id_ed25519.e.dotler").is_file());
+    assert!(sandbox.repo_dir.join("mixed/secret.env.e.dotler").is_file());
 
     // 1. Without passphrase: full import without --skip-encrypted must fail with exit code 4 (VAULT_LOCKED).
     let locked_imp = sandbox
@@ -254,13 +249,8 @@ secret.env enc
     assert!(sandbox.home_dir.join(".ssh/id_ed25519").is_file());
     assert!(sandbox.home_dir.join(".ssh/prod.key").is_file());
     assert!(sandbox.home_dir.join(".config/mixed/secret.env").is_file());
-    assert!(sandbox.repo_dir.join("ssh/id_ed25519.dotler.enc").is_file());
-    assert!(
-        sandbox
-            .repo_dir
-            .join("mixed/secret.env.dotler.enc")
-            .is_file()
-    );
+    assert!(sandbox.repo_dir.join("ssh/id_ed25519.e.dotler").is_file());
+    assert!(sandbox.repo_dir.join("mixed/secret.env.e.dotler").is_file());
 
     // 4. Verify the same guarantees over MCP (no passphrase in env)
     let mut child = sandbox.spawn_mcp();
@@ -355,8 +345,8 @@ os-mac = "."
 os-win = "."
 os-bsd = "."
 files = """
-app.conf
-literal.key enc=full
++   app.conf
++ee literal.key
 """
 "#,
         vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot

@@ -20,7 +20,7 @@ fn test_export_fresh_deployment_atomic_staging() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "app.conf"
+files = "+ app.conf"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -57,7 +57,7 @@ fn test_export_hash_match_idempotency_skip() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "app.conf"
+files = "+ app.conf"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -91,7 +91,7 @@ fn test_export_local_conflict_blocks_write_without_force() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "app.conf"
+files = "+ app.conf"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -144,7 +144,7 @@ fn test_export_force_overwrites_conflict() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "app.conf"
+files = "+ app.conf"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -197,7 +197,7 @@ recovery_slot = "{}"
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "secret.txt enc"
+files = "+e secret.txt"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );
@@ -206,7 +206,7 @@ files = "secret.txt enc"
 
     let plaintext = b"export-me-safely-123\n";
     let enc = vault_key.encrypt_file(plaintext).unwrap();
-    sandbox.write_repo_file("secret/secret.txt.dotler.enc", &enc.to_bytes());
+    sandbox.write_repo_file("secret/secret.txt.e.dotler", &enc.to_bytes());
 
     let engine = sandbox.sync_engine(&config, Some(&vault_key));
     let plans = engine.plan(None, &lock).unwrap();
@@ -228,7 +228,7 @@ fn test_export_dry_run_leaves_filesystem_and_db_untouched() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "dry.conf"
+files = "+ dry.conf"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -260,7 +260,7 @@ fn test_e2e_cli_in_project_cwd_encrypted_sync_and_storage_overlap_guard() {
 
     let (vcfg, vkey) = SyncTestSandbox::new().create_vault("cli-cwd-pass-123");
     let toml = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[secrets]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"\"\"\n.env enc\nprivate/* enc=full\n\"\"\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[secrets]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"\"\"\n+e  .env\n+ee private/*\n\"\"\"\n",
         vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
     );
     std::fs::write(project_dir.join("dotler.toml"), &toml).unwrap();
@@ -299,7 +299,7 @@ fn test_e2e_cli_in_project_cwd_encrypted_sync_and_storage_overlap_guard() {
         String::from_utf8_lossy(&imp_out.stdout),
         String::from_utf8_lossy(&imp_out.stderr)
     );
-    assert!(project_dir.join("secrets/.env.dotler.enc").is_file());
+    assert!(project_dir.join("secrets/.env.e.dotler").is_file());
     let expected_fenc = project_dir
         .join("secrets")
         .join(vkey.derive_full_enc_filename("private/token.txt"));
@@ -347,7 +347,7 @@ fn test_e2e_cli_in_project_cwd_encrypted_sync_and_storage_overlap_guard() {
     // 5. Overlapping group storage `[config]` (`os-nux = "./config"` or `files = "config/x"`) must exit 3.
     std::fs::write(
         project_dir.join("dotler.toml"),
-        "[config]\nos-nux = \"./config\"\nos-mac = \"./config\"\nos-win = \"./config\"\nos-bsd = \"./config\"\nfiles = \"app.env\"\n",
+        "[config]\nos-nux = \"./config\"\nos-mac = \"./config\"\nos-win = \"./config\"\nos-bsd = \"./config\"\nfiles = \"+ app.env\"\n",
     )
     .unwrap();
     let overlap_out = run_cli(&project_dir, &["check", "--json"]);
@@ -374,7 +374,7 @@ fn test_e2e_cli_cwd_multi_project_tidy_purge_isolation() {
     .unwrap();
     std::fs::write(
         repo_dir.join("dotler.toml"),
-        "[proj]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"\"\"\nkeep/a.env\ndrop/old.env\n\"\"\"\n",
+        "[proj]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"\"\"\n+ keep/a.env\n+ drop/old.env\n\"\"\"\n",
     )
     .unwrap();
     std::fs::write(repo_dir.join("proj/keep/a.env"), b"KEEP=1\n").unwrap();
@@ -406,7 +406,7 @@ fn test_e2e_cli_cwd_multi_project_tidy_purge_isolation() {
     // Remove `drop/old.env` from manifest and run `tidy --purge -y` inside `project_b`.
     std::fs::write(
         repo_dir.join("dotler.toml"),
-        "[proj]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"keep/a.env\"\n",
+        "[proj]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"+ keep/a.env\"\n",
     )
     .unwrap();
     let tidy_out = run_cli(&project_b, &["tidy", "--purge", "-y", "--json"]);

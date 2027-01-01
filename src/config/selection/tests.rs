@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn test_selection_rules_parsing_standard_syntax() {
-    let content = "\n# Plaintext include\nconfig.json\n# Encrypted include\nid_ed25519 enc\n# Template include\n.gitconfig tpl\n# Encrypted template include (both attribute orders)\ncredentials.toml enc tpl\nsecrets.toml tpl enc\n# Exclusion\n!temp*\n";
+    let content = "\n# Plaintext include\n+    config.json\n# Encrypted include\n+e   id_ed25519\n# Template include\n+t   .gitconfig\n# Encrypted template include (both modifier orders)\n+et  credentials.toml\n+te  secrets.toml\n# Full encrypted include\n+ee  keys/*\n# Full encrypted template include (both modifier orders)\n+eet *.secret\n+tee *.private\n# Exclusion\n-    temp*\n";
     let rules = parse_selection_rules(content).expect("rules should parse cleanly");
     let expected = [
         ("config.json", SelectionMode::PlaintextInclude, 3),
@@ -14,7 +14,10 @@ fn test_selection_rules_parsing_standard_syntax() {
             9,
         ),
         ("secrets.toml", SelectionMode::EncryptedTemplateInclude, 10),
-        ("temp*", SelectionMode::Exclude, 12),
+        ("keys/*", SelectionMode::FullEncryptedInclude, 12),
+        ("*.secret", SelectionMode::FullEncryptedTemplateInclude, 14),
+        ("*.private", SelectionMode::FullEncryptedTemplateInclude, 15),
+        ("temp*", SelectionMode::Exclude, 17),
     ];
     assert_eq!(rules.len(), expected.len());
     for (rule, (pat, mode, line_no)) in rules.iter().zip(expected) {
@@ -23,34 +26,71 @@ fn test_selection_rules_parsing_standard_syntax() {
 }
 
 #[test]
-fn test_selection_rules_invalid_attribute_error_with_line_number() {
-    let content = "item1\nitem2\nitem3 encrpyt\nitem4";
-    let err = parse_selection_rules(content).expect_err("misspelled attribute must fail");
+fn test_selection_rules_invalid_prefixes_and_legacy_syntax_hints() {
+    // 3+ 'e', separated 'e', duplicate 't', unsupported option char, options on '-'
+    for (line, expected_substr) in [
+        ("+eee secret.txt", "Too many 'e'"),
+        ("+eeet secret.txt", "Too many 'e'"),
+        ("+ete secret.txt", "Separated 'e'"),
+        ("+tt .gitconfig", "Duplicate 't'"),
+        ("+tet .gitconfig", "Duplicate 't'"),
+        ("+x .bashrc", "Unsupported option"),
+        ("+f .env", "Unsupported option"),
+        ("-e *.log", "Exclusion prefix '-'"),
+        ("-t *.log", "Exclusion prefix '-'"),
+        ("-ee *.log", "Exclusion prefix '-'"),
+    ] {
+        let err = parse_selection_rules(line).expect_err("invalid prefix must fail");
+        match err {
+            ConfigError::InvalidSelectionAttribute { hint, .. } => {
+                assert!(
+                    hint.contains(expected_substr),
+                    "expected hint for '{line}' to contain '{expected_substr}', got: {hint}"
+                );
+            }
+            other => panic!("expected InvalidSelectionAttribute for '{line}', got {other:?}"),
+        }
+    }
+
+    // Legacy syntax inputs must guide users to new '+'/'-' + 'e'/'ee'/'t' prefix syntax
+    let content = "+ item1\n+ item2\nitem3 enc\n+ item4";
+    let err = parse_selection_rules(content).expect_err("legacy trailing enc must fail");
     match err {
         ConfigError::InvalidSelectionAttribute {
             attribute,
             line_no,
             hint,
         } => {
-            assert_eq!(attribute, "encrpyt");
+            assert_eq!(attribute, "enc");
             assert_eq!(line_no, 3);
-            assert!(hint.contains("enc"));
-            assert!(hint.contains("tpl"));
+            assert!(hint.contains("+e item3"), "got hint: {hint}");
         }
         other => panic!("expected InvalidSelectionAttribute, got {other:?}"),
     }
 
-    for legacy in ["encrypt", "template", "tmp", "tmpl"] {
-        let line = format!("secret.txt {legacy}");
-        let err = parse_selection_rules(&line).expect_err("legacy/alias attribute must fail");
+    for (legacy_line, expected_suggestion) in [
+        (".bashrc", "+ .bashrc"),
+        (".netrc enc", "+e .netrc"),
+        (".netrc enc=cont", "+e .netrc"),
+        (".env.* enc=full", "+ee .env.*"),
+        (".gitconfig tpl", "+t .gitconfig"),
+        (".netrc enc tpl", "+et .netrc"),
+        (".netrc tpl enc", "+et .netrc"),
+        (".env.* enc=full tpl", "+eet .env.*"),
+        ("!*.log", "- *.log"),
+        ("+ .netrc enc", "+e .netrc"),
+    ] {
+        let err = parse_selection_rules(legacy_line).expect_err("legacy syntax must fail");
         match err {
-            ConfigError::InvalidSelectionAttribute {
-                attribute, hint, ..
-            } => {
-                assert_eq!(attribute, legacy);
-                assert!(hint.contains("enc") && hint.contains("tpl"));
+            ConfigError::InvalidSelectionAttribute { hint, .. } => {
+                assert!(
+                    hint.contains(expected_suggestion),
+                    "expected hint for '{legacy_line}' to contain '{expected_suggestion}', got: {hint}"
+                );
             }
-            other => panic!("expected InvalidSelectionAttribute, got {other:?}"),
+            other => {
+                panic!("expected InvalidSelectionAttribute for '{legacy_line}', got {other:?}")
+            }
         }
     }
 }
@@ -58,9 +98,9 @@ fn test_selection_rules_invalid_attribute_error_with_line_number() {
 #[test]
 fn test_selection_rules_last_match_wins_precedence() {
     let content = r#"
-* enc
-*.pub
-!known_hosts*
++e *
++  *.pub
+-  known_hosts*
 "#;
     let rules = parse_selection_rules(content).expect("rules should parse");
 
@@ -79,7 +119,7 @@ fn test_selection_rules_last_match_wins_precedence() {
 
 #[test]
 fn test_directory_prefix_matching_without_wildcard_suffix() {
-    let content = "\n*\n!cache\n!logs/\nsecrets enc\nplugins/ enc\n!plugins/disabled\n";
+    let content = "\n+ *\n- cache\n- logs/\n+e secrets\n+e plugins/\n- plugins/disabled\n";
     let rules = parse_selection_rules(content).expect("rules should parse");
     for (path, expected) in [
         ("init.lua", Some(SelectionMode::PlaintextInclude)),
@@ -136,9 +176,9 @@ fn test_glob_pattern_wildcards_ranges_and_invalid_syntax() {
 }
 
 #[test]
-fn test_enc_cont_and_enc_full_combinations_and_literal_detection() {
-    let content = "\n* enc=full\nid_ed25519 enc=cont\nconfig enc=cont tpl\n*.secret tpl enc=full\ndir_rules/ enc=full\nliteral_secret.pem enc=full\noverridden.pem enc=full\noverridden.pem\n!known_hosts*\n";
-    let rules = parse_selection_rules(content).expect("enc=cont and enc=full should parse");
+fn test_full_enc_combinations_and_literal_detection() {
+    let content = "\n+ee *\n+e id_ed25519\n+et config\n+tee *.secret\n+ee dir_rules/\n+ee literal_secret.pem\n+ee overridden.pem\n+ overridden.pem\n- known_hosts*\n";
+    let rules = parse_selection_rules(content).expect("full-enc combinations should parse");
 
     assert_eq!(
         evaluate_selection(&rules, "clients/acme/key"),
@@ -167,11 +207,12 @@ fn test_enc_cont_and_enc_full_combinations_and_literal_detection() {
     assert_eq!(literals, vec![(7, "literal_secret.pem".to_string())]);
 
     for invalid in [
-        "a.txt enc enc=full",
-        "a.txt enc=cont enc=full",
-        "a.txt enc=name",
-        "a.txt fenc",
-        "!a.txt enc=full",
+        "+eee a.txt",
+        "+ete a.txt",
+        "+tt a.txt",
+        "-ee a.txt",
+        "a.txt enc=full",
+        "!a.txt",
     ] {
         assert!(
             matches!(
@@ -185,8 +226,7 @@ fn test_enc_cont_and_enc_full_combinations_and_literal_detection() {
 
 #[test]
 fn test_windows_backslash_paths_match_selection_rules() {
-    let content =
-        "\n*\n!cache\nsecrets enc\nplugins/ enc=full\n!plugins/disabled\n**/init.lua tpl\n";
+    let content = "\n+ *\n- cache\n+e secrets\n+ee plugins/\n- plugins/disabled\n+t **/init.lua\n";
     let rules = parse_selection_rules(content).expect("rules should parse");
     for (path, expected) in [
         (r"cache\state.json", Some(SelectionMode::Exclude)),
@@ -225,13 +265,13 @@ fn test_glob_pattern_linear_time_on_adversarial_repeated_wildcards() {
 #[test]
 fn test_malformed_glob_syntax_rejected_fail_fast() {
     for invalid in [
-        "***",
-        "foo/***/*.conf",
-        "a**b",
-        "foo[bar",
-        "!***",
-        "!foo[bar",
-        "a**b enc",
+        "+ ***",
+        "+ foo/***/*.conf",
+        "+ a**b",
+        "+ foo[bar",
+        "- ***",
+        "- foo[bar",
+        "+e a**b",
     ] {
         assert!(
             matches!(
@@ -269,8 +309,8 @@ fn test_trailing_and_nested_double_star_globs_match_recursively() {
     assert!(!wrapped.matches("x/myfoo/bar.txt"));
     assert!(!wrapped.matches("x/foo_bar/baz.txt"));
 
-    // Regression: `*\nsecrets/** enc` must encrypt direct children and nested files (never plaintext)
-    let rules = parse_selection_rules("*\nsecrets/** enc\nthemes/**\n").unwrap();
+    // Regression: `+ *\n+e secrets/**` must encrypt direct children and nested files (never plaintext)
+    let rules = parse_selection_rules("+ *\n+e secrets/**\n+ themes/**\n").unwrap();
     assert_eq!(
         evaluate_selection(&rules, "secrets/token"),
         Some(SelectionMode::EncryptedInclude)
@@ -285,7 +325,7 @@ fn test_trailing_and_nested_double_star_globs_match_recursively() {
     );
     assert!(rules_have_effective_encryption(&rules));
 
-    let themes_only = parse_selection_rules("themes/**").unwrap();
+    let themes_only = parse_selection_rules("+ themes/**").unwrap();
     assert_eq!(
         evaluate_selection(&themes_only, "themes/a.toml"),
         Some(SelectionMode::PlaintextInclude)

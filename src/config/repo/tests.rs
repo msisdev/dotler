@@ -10,14 +10,14 @@ vault_hint = "optional hint"
 
 [nvim]
 files = """
-init.lua
-lua/*
++ init.lua
++ lua/*
 """
 laptop = "~/.config/nvim"
 os-nux = "~/.config/nvim"
 
 [vault]
-files = "config.hcl"
+files = "+ config.hcl"
 os-nux = "~/.config/vault"
 "#;
     let config = RepoConfig::parse(content).expect("repo config with root vault keys should parse");
@@ -58,7 +58,7 @@ fn test_insert_vault_root_keys_below_header_comment() {
 fn test_repo_config_parsing_without_vault() {
     let content = r#"
 [git]
-files = "config"
+files = "+ config"
 os-nux = "~/.config/git"
 "#;
     let config = RepoConfig::parse(content).expect("repo config without vault should parse");
@@ -90,9 +90,9 @@ os-mac = "~"
 os-win = "~"
 os-bsd = "~"
 files = """
-!*
-.bashrc enc
-.bashrc
+- *
++e .bashrc
++ .bashrc
 """
 "#;
     let config =
@@ -108,8 +108,8 @@ files = """
 #[test]
 fn test_vault_required_when_encrypted_rule_present() {
     for toml in [
-        "[secrets]\nfiles = \"id_rsa enc\"\nos-nux = \"~/.ssh\"\n",
-        "[secrets]\nfiles = \"credentials.toml enc tpl\"\nos-nux = \"~/.config/app\"\n",
+        "[secrets]\nfiles = \"+e id_rsa\"\nos-nux = \"~/.ssh\"\n",
+        "[secrets]\nfiles = \"+et credentials.toml\"\nos-nux = \"~/.config/app\"\n",
     ] {
         let err = RepoConfig::parse(toml).expect_err("enc rule without vault must fail");
         assert!(matches!(err, ConfigError::MissingVaultConfig));
@@ -122,7 +122,7 @@ fn test_load_without_vault_check_allows_encrypted_rules_before_vault_init() {
     let manifest_path = dir.path().join("dotler.toml");
     fs::write(
         &manifest_path,
-        "[shell]\nos-nux = \"~\"\nfiles = \"secret.txt enc\"\n",
+        "[shell]\nos-nux = \"~\"\nfiles = \"+e secret.txt\"\n",
     )
     .unwrap();
 
@@ -147,13 +147,13 @@ recovery_slot = "cmVjb3Zlcnk="
 laptop = "~/my-notes"
 os-nux = "./notes"
 os-mac = "./notes"
-files = "* enc=full"
+files = "+ee *"
 
 [vault.sleep]
-files = "* enc=full"
+files = "+ee *"
 
 [vault.problems.work]
-files = "*.md enc"
+files = "+e *.md"
 "#;
     let cfg = RepoConfig::parse(content).expect("nested hierarchy should parse");
     assert!(cfg.groups.contains_key("vault"));
@@ -200,7 +200,7 @@ fn test_nested_group_anchor_only_root_and_validation_errors() {
 os-nux = "~/.config"
 
 [config.nvim]
-files = "init.lua"
+files = "+ init.lua"
 "#;
     let anchor_cfg = RepoConfig::parse(anchor_toml).expect("anchor root should parse");
     assert!(anchor_cfg.is_anchor_only_group("config"));
@@ -209,8 +209,7 @@ files = "init.lua"
     assert_eq!(reparsed, anchor_cfg);
 
     // Path keys inside sub-group must fail.
-    let sub_with_path =
-        "[vault]\nos-nux = \"./notes\"\n[vault.sleep]\nos-nux = \"./notes/sleep\"\nfiles = \"*\"\n";
+    let sub_with_path = "[vault]\nos-nux = \"./notes\"\n[vault.sleep]\nos-nux = \"./notes/sleep\"\nfiles = \"+ *\"\n";
     assert!(matches!(
         RepoConfig::parse(sub_with_path),
         Err(ConfigError::InvalidGroupHierarchy { .. })
@@ -224,7 +223,7 @@ files = "init.lua"
     ));
 
     // Sub-group whose root defines no paths must fail.
-    let missing_root_paths = "[vault.sleep]\nfiles = \"*\"\n";
+    let missing_root_paths = "[vault.sleep]\nfiles = \"+ *\"\n";
     assert!(matches!(
         RepoConfig::parse(missing_root_paths),
         Err(ConfigError::InvalidGroupHierarchy { .. })
@@ -232,15 +231,15 @@ files = "init.lua"
 
     // Quoted slash, traversal, or quoted dot in group segment must fail.
     assert!(matches!(
-        RepoConfig::parse("[\"vault/sleep\"]\nos-nux = \"./notes\"\nfiles = \"*\"\n"),
+        RepoConfig::parse("[\"vault/sleep\"]\nos-nux = \"./notes\"\nfiles = \"+ *\"\n"),
         Err(ConfigError::HardBlockedPath { .. })
     ));
     assert!(matches!(
-        RepoConfig::parse("[\"../escape\"]\nos-nux = \"./notes\"\nfiles = \"*\"\n"),
+        RepoConfig::parse("[\"../escape\"]\nos-nux = \"./notes\"\nfiles = \"+ *\"\n"),
         Err(ConfigError::HardBlockedPath { .. })
     ));
     assert!(matches!(
-        RepoConfig::parse("[\"vault.sleep\"]\nos-nux = \"./notes\"\nfiles = \"*\"\n"),
+        RepoConfig::parse("[\"vault.sleep\"]\nos-nux = \"./notes\"\nfiles = \"+ *\"\n"),
         Err(ConfigError::InvalidGroupHierarchy { .. })
     ));
 }
@@ -270,7 +269,7 @@ fn test_update_vault_manifest_handles_single_quotes_whitespace_crlf_and_comments
         "\r\n",
         "[shell]\r\n",
         "os-nux = \"~\"\r\n",
-        "files = \".bashrc\"\r\n"
+        "files = \"+ .bashrc\"\r\n"
     );
 
     let updated = update_vault_manifest_section(manifest, &old_cfg, &new_cfg);
@@ -304,13 +303,13 @@ fn test_subgroup_delegation_and_owning_group_normalize_windows_backslashes() {
 [vault]
 os-nux = "./notes"
 os-win = "./notes"
-files = "*"
+files = "+ *"
 
 [vault.sleep]
-files = "*"
+files = "+ *"
 
 [vault.problems.work]
-files = "*.md"
+files = "+ *.md"
 "#;
     let cfg = RepoConfig::parse(content).expect("nested hierarchy should parse");
     let descendants = cfg.descendant_subpaths("vault");

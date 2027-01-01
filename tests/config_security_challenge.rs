@@ -7,20 +7,20 @@ use dotler::config::repo::{OsInfo, RepoConfig, parse_selection_rules, validate_p
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_selection_rule_typo_encrpyt_reports_exact_line() {
-    let content = "item1\n# comment line\nitem2\nitem3 encrpyt\nitem4";
-    let err = parse_selection_rules(content).expect_err("attribute typo 'encrpyt' must fail");
+fn test_selection_rule_invalid_prefix_reports_exact_line() {
+    let content = "+ item1\n# comment line\n+ item2\n+eee item3\n+ item4";
+    let err = parse_selection_rules(content).expect_err("invalid prefix '+eee' must fail");
     match err {
         ConfigError::InvalidSelectionAttribute {
             attribute,
             line_no,
             hint,
         } => {
-            assert_eq!(attribute, "encrpyt");
+            assert_eq!(attribute, "+eee");
             assert_eq!(line_no, 4);
             assert!(
-                hint.contains("enc") && hint.contains("tpl"),
-                "hint should suggest the correct attributes 'enc' and 'tpl'"
+                hint.contains("+e") && hint.contains("+ee"),
+                "hint should suggest valid '+e'/' +ee' prefixes, got: {hint}"
             );
         }
         other => panic!("expected InvalidSelectionAttribute, got: {other:?}"),
@@ -29,7 +29,7 @@ fn test_selection_rule_typo_encrpyt_reports_exact_line() {
 
 #[test]
 fn test_selection_rule_multiple_trailing_tokens_reports_error_and_line() {
-    let content = "\n\nconfig.toml enc unexpected_token";
+    let content = "\n\n+e config.toml unexpected_token";
     let err = parse_selection_rules(content).expect_err("multiple tokens must fail");
     match err {
         ConfigError::InvalidSelectionAttribute { line_no, .. } => {
@@ -40,18 +40,18 @@ fn test_selection_rule_multiple_trailing_tokens_reports_error_and_line() {
 }
 
 #[test]
-fn test_selection_rule_rejects_typos_in_attribute() {
-    let content = "secret.key encrpyt";
-    let err = parse_selection_rules(content).expect_err("misspelled attribute must fail");
+fn test_selection_rule_rejects_legacy_syntax_with_prefix_hint() {
+    let content = "secret.key enc";
+    let err = parse_selection_rules(content).expect_err("legacy trailing enc must fail");
     match err {
         ConfigError::InvalidSelectionAttribute {
             attribute,
             line_no,
             hint,
         } => {
-            assert_eq!(attribute, "encrpyt");
+            assert_eq!(attribute, "enc");
             assert_eq!(line_no, 1);
-            assert!(hint.contains("enc") && hint.contains("tpl"));
+            assert!(hint.contains("+e secret.key") && hint.contains("+ee"));
         }
         other => panic!("expected InvalidSelectionAttribute, got: {other:?}"),
     }
@@ -92,7 +92,7 @@ encrpyt_algorithm = "argon2id"
 fn test_repo_config_rejects_unknown_os_key_with_allowed_list() {
     let content = r#"
 [shell]
-files = "zshrc"
+files = "+ zshrc"
 os-archlinux = "~/.zshrc"
 "#;
     let err = RepoConfig::parse(content).expect_err("unknown OS key 'os-archlinux' must fail");
@@ -110,7 +110,7 @@ os-archlinux = "~/.zshrc"
 fn test_repo_config_allows_vault_as_group_name_and_rejects_reserved_root_key_group() {
     let valid_vault_group = r#"
 [vault]
-files = "secret"
+files = "+ secret"
 os-nux = "~/.secret"
 "#;
     let cfg = RepoConfig::parse(valid_vault_group).expect("[vault] can be used as a group name");
@@ -118,7 +118,7 @@ os-nux = "~/.secret"
 
     let reserved_root_key_group = r#"
 [vault_id]
-files = "secret"
+files = "+ secret"
 os-nux = "~/.secret"
 "#;
     let err = RepoConfig::parse(reserved_root_key_group)
@@ -251,12 +251,12 @@ fn test_local_config_repos_rejects_security_violations() {
 #[test]
 fn test_challenge_files_rules_path_security_bypass() {
     let malicious_files = [
-        "../../../../etc/shadow",
-        "../.bashrc",
-        "/etc/shadow",
-        "$HOME/.bashrc",
-        "%USERPROFILE%/secret",
-        "folder\\traversal",
+        "+ ../../../../etc/shadow",
+        "+ ../.bashrc",
+        "+ /etc/shadow",
+        "+ $HOME/.bashrc",
+        "+ %USERPROFILE%/secret",
+        "+ folder\\traversal",
     ];
 
     for malicious_pattern in &malicious_files {
@@ -293,11 +293,11 @@ os-nux = "~/.config/app"
 fn test_cross_group_collision_same_file_detected() {
     let content = r#"
 [group_a]
-files = "shared.conf"
+files = "+ shared.conf"
 os-nux = "~/.config/common"
 
 [group_b]
-files = "shared.conf"
+files = "+ shared.conf"
 os-nux = "~/.config/common"
 "#;
     let repo = RepoConfig::parse(content).expect("syntax valid");
@@ -312,11 +312,11 @@ os-nux = "~/.config/common"
 fn test_cross_group_collision_inactive_group_does_not_collide() {
     let content = r#"
 [linux_app]
-files = "config.toml"
+files = "+ config.toml"
 os-nux = "~/.config/app"
 
 [mac_app]
-files = "config.toml"
+files = "+ config.toml"
 os-mac = "~/.config/app"
 "#;
     let repo = RepoConfig::parse(content).expect("syntax valid");
@@ -334,11 +334,11 @@ os-mac = "~/.config/app"
 fn test_challenge_distinct_files_in_home_directory_collision_bug() {
     let content = r#"
 [shell_zsh]
-files = ".zshrc"
+files = "+ .zshrc"
 os-nux = "~"
 
 [shell_bash]
-files = ".bashrc"
+files = "+ .bashrc"
 os-nux = "~"
 "#;
     let repo = RepoConfig::parse(content).expect("syntax valid");
@@ -431,11 +431,11 @@ fn test_cwd_path_security_blocks_escapes_and_allows_cwd_paths() {
 fn test_cwd_cross_group_collision_when_cwd_equals_home() {
     let manifest = r#"
 [home_env]
-files = ".env"
+files = "+ .env"
 os-nux = "~"
 
 [proj_env]
-files = ".env"
+files = "+ .env"
 os-nux = "."
 "#;
     let repo = RepoConfig::parse(manifest).expect("syntax valid");
@@ -478,10 +478,10 @@ fn test_hard_block_lexical_normalization_and_case_insensitive_bypass_rejected() 
     }
 
     for manifest in [
-        "[evil]\nos-nux = \"~\"\nfiles = \".config//dotler/state.db\"\n",
-        "[evil]\nos-nux = \"~/.config\"\nfiles = \"./dotler/config.toml\"\n",
-        "[evil]\nos-nux = \"~/.Config\"\nfiles = \"Dotler/state.db\"\n",
-        "[evil]\nos-nux = \"~\"\nfiles = \".GIT/hooks/pre-commit\"\n",
+        "[evil]\nos-nux = \"~\"\nfiles = \"+ .config//dotler/state.db\"\n",
+        "[evil]\nos-nux = \"~/.config\"\nfiles = \"+ ./dotler/config.toml\"\n",
+        "[evil]\nos-nux = \"~/.Config\"\nfiles = \"+ Dotler/state.db\"\n",
+        "[evil]\nos-nux = \"~\"\nfiles = \"+ .GIT/hooks/pre-commit\"\n",
     ] {
         let err = RepoConfig::parse(manifest).expect_err("bypass manifest must fail");
         assert!(matches!(err, ConfigError::HardBlockedPath { .. }));

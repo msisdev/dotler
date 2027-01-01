@@ -1,4 +1,4 @@
-//! CLI handlers for `vault from <file|git|url>` external vault import and `.dotler.enc` / `.dotler.fenc` re-keying.
+//! CLI handlers for `vault from <file|git|url>` external vault import and `.e.dotler` / `.ee.dotler` re-keying.
 
 mod rekey;
 

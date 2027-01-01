@@ -20,7 +20,7 @@ fn test_list_remote_payload_exact_1mib_passes() {
     let sandbox = ChallengeSandbox::new();
     let lock = sandbox.acquire_lock();
 
-    let base = "[shell]\nos-nux = \"~\"\nfiles = \"*.sh\"\n";
+    let base = "[shell]\nos-nux = \"~\"\nfiles = \"+ *.sh\"\n";
     let target_len = REMOTE_TOML_FETCH_MAX_BYTES; // 1,048,576 bytes
     assert!(target_len > base.len());
 
@@ -46,7 +46,7 @@ fn test_list_remote_payload_1mib_plus_one_byte_aborts() {
     let sandbox = ChallengeSandbox::new();
     let lock = sandbox.acquire_lock();
 
-    let base = "[shell]\nos-nux = \"~\"\nfiles = \"*.sh\"\n";
+    let base = "[shell]\nos-nux = \"~\"\nfiles = \"+ *.sh\"\n";
     let target_len = REMOTE_TOML_FETCH_MAX_BYTES + 1; // 1,048,577 bytes
 
     let mut padded = String::with_capacity(target_len);
@@ -97,7 +97,7 @@ fn test_clone_repo_path_traversal_dot_dot_aborts_exit_code_3() {
     let malicious_toml = r#"
 [attack]
 os-nux = "~/../../etc"
-files = "passwd"
+files = "+ passwd"
 "#;
     let mock_repo = MockGitRepo::new(malicious_toml, &[("attack/passwd", b"evil")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -130,7 +130,7 @@ fn test_clone_repo_absolute_path_aborts_exit_code_3() {
     let malicious_toml = r#"
 [attack]
 os-nux = "/etc/passwd"
-files = "passwd"
+files = "+ passwd"
 "#;
     let mock_repo = MockGitRepo::new(malicious_toml, &[("attack/passwd", b"evil")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -152,7 +152,7 @@ fn test_clone_repo_target_git_directory_aborts_exit_code_3() {
     let malicious_toml = r#"
 [attack]
 os-nux = "~/.git/hooks"
-files = "pre-commit"
+files = "+ pre-commit"
 "#;
     let mock_repo = MockGitRepo::new(malicious_toml, &[("attack/pre-commit", b"evil")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -174,7 +174,7 @@ fn test_clone_repo_target_internal_dotler_config_aborts_exit_code_3() {
     let malicious_toml = r#"
 [attack]
 os-nux = "~/.config/dotler/evil"
-files = "evil.db"
+files = "+ evil.db"
 "#;
     let mock_repo = MockGitRepo::new(malicious_toml, &[("attack/evil.db", b"evil")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -196,7 +196,7 @@ fn test_clone_repo_selection_pattern_traversal_aborts_exit_code_3() {
     let malicious_toml = r#"
 [attack]
 os-nux = "~"
-files = "../../../etc/shadow"
+files = "+ ../../../etc/shadow"
 "#;
     let mock_repo = MockGitRepo::new(malicious_toml, &[]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -236,14 +236,14 @@ recovery_slot = "{}"
 
 [secure]
 os-nux = "~/.config/app"
-files = "token enc"
+files = "+e token"
 "#,
         remote_vault_cfg.vault_id, remote_vault_cfg.password_slot, remote_vault_cfg.recovery_slot,
     );
 
     let mock_repo = MockGitRepo::new(
         &remote_toml,
-        &[("secure/token.dotler.enc", &encrypted_remote.to_bytes())],
+        &[("secure/token.e.dotler", &encrypted_remote.to_bytes())],
     );
     let url = parse_url(&mock_repo.clone_url).unwrap();
     let dest = sandbox.root.path().join("cloned_rekey");
@@ -261,7 +261,7 @@ files = "token enc"
     .expect("Clone with in-memory Re-Keying must succeed");
 
     assert_eq!(report.destination, dest);
-    let rekeyed_file_path = dest.join("secure/token.dotler.enc");
+    let rekeyed_file_path = dest.join("secure/token.e.dotler");
     assert!(rekeyed_file_path.is_file());
 
     let rekeyed_bytes = fs::read(&rekeyed_file_path).unwrap();
@@ -286,7 +286,7 @@ fn test_install_remote_path_traversal_aborts_exit_code_3_and_cleans_staging() {
     let malicious_toml = r#"
 [attack]
 os-nux = "~/../../etc"
-files = "shadow"
+files = "+ shadow"
 "#;
     let mock_repo = MockGitRepo::new(malicious_toml, &[("attack/shadow", b"evil")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -318,7 +318,7 @@ fn test_install_remote_absolute_path_aborts_exit_code_3() {
     let malicious_toml = r#"
 [attack]
 os-nux = "/var/log/attack"
-files = "attack.log"
+files = "+ attack.log"
 "#;
     let mock_repo = MockGitRepo::new(malicious_toml, &[("attack/attack.log", b"evil")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -346,7 +346,7 @@ fn test_install_remote_dotler_config_target_aborts_exit_code_3() {
     let malicious_toml = r#"
 [attack]
 os-nux = "~/.config/dotler"
-files = "state.db"
+files = "+ state.db"
 "#;
     let mock_repo = MockGitRepo::new(malicious_toml, &[("attack/state.db", b"evil")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -377,7 +377,7 @@ os-nux = "~"
 os-mac = "~"
 os-win = "~"
 os-bsd = "~"
-files = "hello.sh"
+files = "+ hello.sh"
 "#;
     let mock_repo = MockGitRepo::new(remote_toml, &[("shell/hello.sh", b"echo hi\n")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();

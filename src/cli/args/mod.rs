@@ -85,7 +85,7 @@ pub enum Command {
     /// Export files from dotfile repository to OS
     Export(ExportArgs),
 
-    /// Format conversion (`foo` <-> `foo.dotler.enc` / `<token>.dotler.fenc`) and orphan cleanup
+    /// Format conversion (`foo` <-> `foo.e.dotler` / `<token>.ee.dotler`) and orphan cleanup
     Tidy(TidyArgs),
 
     /// Manage repository encryption vault slots and OS keyring readiness

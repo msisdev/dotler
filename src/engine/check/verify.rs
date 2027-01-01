@@ -69,7 +69,7 @@ pub(super) fn check_group(
         find_literal_full_enc_rules(&rules, target_base_opt.as_deref(), Some(&group_repo_dir))
     {
         warnings.push(format!(
-            "Group '{g_name}' line {line_no}: literal path '{literal_pat}' with 'enc=full' remains visible in dotler.toml; use a wildcard or directory pattern (e.g. '*.ext enc=full' or '* enc=full') to hide the filename in dotler.toml as well."
+            "Group '{g_name}' line {line_no}: literal path '{literal_pat}' with '+ee' remains visible in dotler.toml; use a wildcard or directory pattern (e.g. '+ee *.ext' or '+ee *') to hide the filename in dotler.toml as well."
         ));
     }
 

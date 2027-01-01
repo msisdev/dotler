@@ -141,7 +141,7 @@ pub fn run_check(
         &cwd,
     )?;
 
-    // 4. Reject symlinks in repository, collect literal enc=full warnings, and verify artifact formats
+    // 4. Reject symlinks in repository, collect literal +ee warnings, and verify artifact formats
     let use_keyring = ctx
         .local_config
         .get()

@@ -204,7 +204,7 @@ fn test_e2e_non_json_inline_formats_emoji_rules_and_colored_labels() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "hello.txt"
+files = "+ hello.txt"
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_content).unwrap();
     fs::write(sandbox.home_dir.join("hello.txt"), "hello world\n").unwrap();

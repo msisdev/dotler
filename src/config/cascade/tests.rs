@@ -53,7 +53,7 @@ fn test_device_os_cascading_skip_when_unmatched() {
 
 #[test]
 fn test_reject_unknown_os_key() {
-    let err = RepoConfig::parse("[shell]\nfiles = \"zshrc\"\nos-ubntu = \"~/.zshrc\"\n")
+    let err = RepoConfig::parse("[shell]\nfiles = \"+ zshrc\"\nos-ubntu = \"~/.zshrc\"\n")
         .expect_err("typo in OS key must fail");
     assert!(matches!(err, ConfigError::UnknownOsKey { key, .. } if key == "os-ubntu"));
 }
@@ -61,7 +61,7 @@ fn test_reject_unknown_os_key() {
 #[test]
 fn test_detect_cross_group_file_collision() {
     let repo = RepoConfig::parse(
-        "[nvim]\nfiles = \"conf\"\nos-nux = \"~/.config/app\"\n[vim]\nfiles = \"conf\"\nos-nux = \"~/.config/app\"\n",
+        "[nvim]\nfiles = \"+ conf\"\nos-nux = \"~/.config/app\"\n[vim]\nfiles = \"+ conf\"\nos-nux = \"~/.config/app\"\n",
     )
     .expect("valid syntax");
     let err = repo
@@ -77,7 +77,7 @@ fn test_detect_cross_group_file_collision() {
 #[test]
 fn test_detect_cross_group_shared_home_distinct_files_allowed() {
     let repo = RepoConfig::parse(
-        "[zsh]\nfiles = \".zshrc\"\nos-nux = \"~\"\n[git]\nfiles = \".gitconfig\"\nos-nux = \"~\"\n",
+        "[zsh]\nfiles = \"+ .zshrc\"\nos-nux = \"~\"\n[git]\nfiles = \"+ .gitconfig\"\nos-nux = \"~\"\n",
     )
     .expect("valid syntax");
     assert!(
@@ -89,7 +89,7 @@ fn test_detect_cross_group_shared_home_distinct_files_allowed() {
 #[test]
 fn test_detect_cross_group_wildcard_overlaps_concrete_file() {
     let repo = RepoConfig::parse(
-        "[all_conf]\nfiles = \"*.conf\"\nos-nux = \"~/.config/app\"\n[app_conf]\nfiles = \"custom.conf\"\nos-nux = \"~/.config/app\"\n",
+        "[all_conf]\nfiles = \"+ *.conf\"\nos-nux = \"~/.config/app\"\n[app_conf]\nfiles = \"+ custom.conf\"\nos-nux = \"~/.config/app\"\n",
     )
     .expect("valid syntax");
     let err = repo
@@ -103,7 +103,7 @@ fn test_detect_cross_group_wildcard_overlaps_concrete_file() {
 #[test]
 fn test_detect_cross_group_wildcard_with_exclusion_allows_separate_group() {
     let repo = RepoConfig::parse(
-        "[all_conf]\nfiles = \"*.conf\\n!custom.conf\"\nos-nux = \"~/.config/app\"\n[app_conf]\nfiles = \"custom.conf\"\nos-nux = \"~/.config/app\"\n",
+        "[all_conf]\nfiles = \"+ *.conf\\n- custom.conf\"\nos-nux = \"~/.config/app\"\n[app_conf]\nfiles = \"+ custom.conf\"\nos-nux = \"~/.config/app\"\n",
     )
     .expect("valid syntax");
     assert!(
@@ -115,7 +115,7 @@ fn test_detect_cross_group_wildcard_with_exclusion_allows_separate_group() {
 #[test]
 fn test_standalone_directory_include_rule_and_cross_group_collision() {
     let os_info = OsInfo::new("arch", "nux");
-    let rules = parse_selection_rules("lua\nlua/plugins/").expect("rules should parse");
+    let rules = parse_selection_rules("+ lua\n+ lua/plugins/").expect("rules should parse");
     assert_eq!(
         evaluate_selection(&rules, "lua/init.lua"),
         Some(SelectionMode::PlaintextInclude)
@@ -127,9 +127,9 @@ fn test_standalone_directory_include_rule_and_cross_group_collision() {
     assert_eq!(evaluate_selection(&rules, "other/file.lua"), None);
 
     for toml in [
-        "[g1]\nos-nux = \"~/.config/nvim\"\nfiles = \"lua\"\n[g2]\nos-nux = \"~/.config/nvim\"\nfiles = \"lua/init.lua\"\n",
-        "[g1]\nos-nux = \"~/.config/nvim\"\nfiles = \"lua\"\n[g2]\nos-nux = \"~/.config/nvim\"\nfiles = \"lua/*\"\n",
-        "[g1]\nos-nux = \"~/.config/nvim\"\nfiles = \"lua\"\n[g2]\nos-nux = \"~/.config/nvim/lua\"\nfiles = \"*\"\n",
+        "[g1]\nos-nux = \"~/.config/nvim\"\nfiles = \"+ lua\"\n[g2]\nos-nux = \"~/.config/nvim\"\nfiles = \"+ lua/init.lua\"\n",
+        "[g1]\nos-nux = \"~/.config/nvim\"\nfiles = \"+ lua\"\n[g2]\nos-nux = \"~/.config/nvim\"\nfiles = \"+ lua/*\"\n",
+        "[g1]\nos-nux = \"~/.config/nvim\"\nfiles = \"+ lua\"\n[g2]\nos-nux = \"~/.config/nvim/lua\"\nfiles = \"+ *\"\n",
     ] {
         let repo = RepoConfig::parse(toml).expect("valid syntax");
         assert!(matches!(
@@ -139,12 +139,12 @@ fn test_standalone_directory_include_rule_and_cross_group_collision() {
     }
 
     let sep = RepoConfig::parse(
-        "[g1]\nos-nux = \"~/.config/nvim\"\nfiles = \"*\\n!lua/*\"\n[g2]\nos-nux = \"~/.config/nvim\"\nfiles = \"lua/\"\n",
+        "[g1]\nos-nux = \"~/.config/nvim\"\nfiles = \"+ *\\n- lua/*\"\n[g2]\nos-nux = \"~/.config/nvim\"\nfiles = \"+ lua/\"\n",
     )
     .expect("valid syntax");
     assert!(sep.detect_cross_group_collisions(&[], &os_info).is_ok());
 
-    let overridden = parse_selection_rules("secrets enc\n!secrets/*").unwrap();
+    let overridden = parse_selection_rules("+e secrets\n- secrets/*").unwrap();
     assert!(!rules_have_effective_encryption(&overridden));
 }
 
@@ -154,7 +154,7 @@ fn test_cross_group_collision_cwd_paths_and_roots() {
 
     // Same file under `.` and `./` collides statically.
     let cwd_same = RepoConfig::parse(
-        "[g1]\nos-nux = \".\"\nfiles = \".env\"\n[g2]\nos-nux = \"./\"\nfiles = \".env\"\n",
+        "[g1]\nos-nux = \".\"\nfiles = \"+ .env\"\n[g2]\nos-nux = \"./\"\nfiles = \"+ .env\"\n",
     )
     .unwrap();
     assert!(matches!(
@@ -164,7 +164,7 @@ fn test_cross_group_collision_cwd_paths_and_roots() {
 
     // `.` + `config/app.toml` vs `./config` + `app.toml` collides statically.
     let cwd_nested = RepoConfig::parse(
-        "[g1]\nos-nux = \".\"\nfiles = \"config/app.toml\"\n[g2]\nos-nux = \"./config\"\nfiles = \"app.toml\"\n",
+        "[g1]\nos-nux = \".\"\nfiles = \"+ config/app.toml\"\n[g2]\nos-nux = \"./config\"\nfiles = \"+ app.toml\"\n",
     )
     .unwrap();
     assert!(matches!(
@@ -174,7 +174,7 @@ fn test_cross_group_collision_cwd_paths_and_roots() {
 
     // `~` + `.env` vs `.` + `.env` only collides when `cwd == home_dir`.
     let mixed = RepoConfig::parse(
-        "[home_grp]\nos-nux = \"~\"\nfiles = \".env\"\n[cwd_grp]\nos-nux = \".\"\nfiles = \".env\"\n",
+        "[home_grp]\nos-nux = \"~\"\nfiles = \"+ .env\"\n[cwd_grp]\nos-nux = \".\"\nfiles = \"+ .env\"\n",
     )
     .unwrap();
     let tmp = tempfile::tempdir().unwrap();
@@ -204,19 +204,19 @@ recovery_slot = "cmVjb3Zlcnk="
 
 [vault]
 os-nux = "./notes"
-files = "* enc=full"
+files = "+ee *"
 
 [vault.sleep]
-files = "* enc=full"
+files = "+ee *"
 
 [vault.problems]
-files = "* enc=full"
+files = "+ee *"
 "#;
     let cfg = RepoConfig::parse(valid_hierarchy).unwrap();
     assert!(cfg.detect_cross_group_collisions(&[], &os_info).is_ok());
 
     let peer_overlap =
-        format!("{valid_hierarchy}\n[rogue]\nos-nux = \"./notes/goals\"\nfiles = \"*\"\n");
+        format!("{valid_hierarchy}\n[rogue]\nos-nux = \"./notes/goals\"\nfiles = \"+ *\"\n");
     let cfg_rogue = RepoConfig::parse(&peer_overlap).unwrap();
     assert!(matches!(
         cfg_rogue.detect_cross_group_collisions(&[], &os_info),
@@ -224,7 +224,7 @@ files = "* enc=full"
     ));
 
     let peer_sub_overlap = format!(
-        "{valid_hierarchy}\n[rogue_sleep]\nos-nux = \"./notes/sleep\"\nfiles = \"log.md\"\n"
+        "{valid_hierarchy}\n[rogue_sleep]\nos-nux = \"./notes/sleep\"\nfiles = \"+ log.md\"\n"
     );
     let cfg_rogue_sub = RepoConfig::parse(&peer_sub_overlap).unwrap();
     assert!(matches!(
@@ -237,7 +237,7 @@ files = "* enc=full"
 fn test_detect_cross_group_empty_files_claims_no_files() {
     let os_info = OsInfo::new("arch", "nux");
     let repo = RepoConfig::parse(
-        "[empty_group]\nfiles = \"\"\nos-nux = \"~\"\n[shell]\nfiles = \".bashrc\"\nos-nux = \"~\"\n[comment_only]\nfiles = \"# nothing enabled yet\\n\"\nos-nux = \"~\"\n",
+        "[empty_group]\nfiles = \"\"\nos-nux = \"~\"\n[shell]\nfiles = \"+ .bashrc\"\nos-nux = \"~\"\n[comment_only]\nfiles = \"# nothing enabled yet\\n\"\nos-nux = \"~\"\n",
     )
     .expect("valid syntax");
     assert!(

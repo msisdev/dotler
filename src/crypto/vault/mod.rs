@@ -5,10 +5,10 @@ mod tests;
 
 pub use crate::crypto::cipher::{
     CONTENT_ENC_SUFFIX, ENC_FILE_MIN_LEN, EncryptedFile, FENC_FILE_MIN_LEN, FULL_ENC_AAD_DOMAIN,
-    FULL_ENC_SUFFIX, FULL_ENC_TOKEN_HEX_LEN, FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIX,
-    LEGACY_FULL_ENC_SUFFIX, VAULT_SLOT_LEN, VaultSlot, is_content_enc_name, is_full_enc_name,
+    FULL_ENC_SUFFIX, FULL_ENC_TOKEN_HEX_LEN, FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIXES,
+    LEGACY_FULL_ENC_SUFFIXES, VAULT_SLOT_LEN, VaultSlot, is_content_enc_name, is_full_enc_name,
     is_legacy_dotler_archive_bytes, parse_fenc_filename_stem, parse_legacy_fenc_filename_stem,
-    strip_content_enc_suffix,
+    strip_content_enc_suffix, strip_legacy_content_enc_suffix,
 };
 pub use crate::crypto::mnemonic::{BIP39_ENTROPY_BITS, RecoveryMnemonic};
 

@@ -28,18 +28,18 @@
 # os-bsd = "~"
 #
 # # Unmatched files are ignored by default.
-# # Syntax per line (Last-Match-Wins):
-# #   <pattern>               -> include as plaintext
-# #   <pattern> enc           -> include content-encrypted (.dotler.enc; alias: enc=cont)
-# #   <pattern> enc=full      -> include path+content full-encrypted (.dotler.fenc)
-# #   <pattern> tpl           -> include as template ({{ $HOME }} <-> home dir)
-# #   <pattern> enc tpl       -> include content-encrypted + template (.dotler.enc)
-# #   <pattern> enc=full tpl  -> include full-encrypted + template (.dotler.fenc)
-# #   !<pattern>              -> exclude (override a broader include rule)
+# # 2-column prefix syntax per line (Last-Match-Wins):
+# #   +   <pattern>  -> include as plaintext
+# #   +t  <pattern>  -> include as template ({{ $HOME }} <-> home dir)
+# #   +e  <pattern>  -> include content-encrypted (<rel_path>.e.dotler)
+# #   +et <pattern>  -> include content-encrypted + template (alias: +te)
+# #   +ee <pattern>  -> include path+content full-encrypted (<32-hex>.ee.dotler)
+# #   +eet <pattern> -> include full-encrypted + template (alias: +tee)
+# #   -   <pattern>  -> exclude (override a broader include rule)
 # files = """
-# .bashrc
-# .bash_profile tpl
-# .netrc enc
+# +  .bashrc
+# +t .bash_profile
+# +e .netrc
 # """
 #
 # # Optional dotted sub-groups: store archives in nested `<group>/<sub...>/` folders.
@@ -48,7 +48,7 @@
 # # os-nux = "./notes"
 # # os-mac = "./notes"
 # # os-win = "./notes"
-# # files = "* enc=full"
+# # files = "+ee *"
 # #
 # # [vault.sleep]
-# # files = "* enc=full"
+# # files = "+ee *"

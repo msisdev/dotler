@@ -24,7 +24,7 @@ fn test_remote_git_multi_manifest_bfs_unicode_order_and_explicit_subpath() {
 
     fs::write(
         worktree.join("z_cfg").join("dotler.toml"),
-        "[zsh]\nos-nux = \"~\"\nos-win = \"~\"\nos-mac = \"~\"\nfiles = \".zshrc\"\n",
+        "[zsh]\nos-nux = \"~\"\nos-win = \"~\"\nos-mac = \"~\"\nfiles = \"+ .zshrc\"\n",
     )
     .unwrap();
     fs::write(
@@ -35,7 +35,7 @@ fn test_remote_git_multi_manifest_bfs_unicode_order_and_explicit_subpath() {
 
     fs::write(
         worktree.join("a_cfg").join("dotler.toml"),
-        "[nvim]\nos-nux = \"~\"\nos-win = \"~\"\nos-mac = \"~\"\nfiles = \"init.lua\"\n",
+        "[nvim]\nos-nux = \"~\"\nos-win = \"~\"\nos-mac = \"~\"\nfiles = \"+ init.lua\"\n",
     )
     .unwrap();
     fs::write(
@@ -46,7 +46,7 @@ fn test_remote_git_multi_manifest_bfs_unicode_order_and_explicit_subpath() {
 
     fs::write(
         worktree.join("a_cfg").join("deep").join("dotler.toml"),
-        "[tmux]\nos-nux = \"~\"\nos-win = \"~\"\nos-mac = \"~\"\nfiles = \".tmux.conf\"\n",
+        "[tmux]\nos-nux = \"~\"\nos-win = \"~\"\nos-mac = \"~\"\nfiles = \"+ .tmux.conf\"\n",
     )
     .unwrap();
     fs::write(
@@ -159,7 +159,7 @@ fn test_cli_git_clone_with_local_repo_override_rekeys_enc() {
     fs::write(
         local_repo.join("dotler.toml"),
         format!(
-            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[base]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \".bashrc\"\n",
+            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[base]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"+ .bashrc\"\n",
             vcfg_local.vault_id, vcfg_local.password_slot, vcfg_local.recovery_slot
         ),
     )
@@ -175,10 +175,10 @@ fn test_cli_git_clone_with_local_repo_override_rekeys_enc() {
         .unwrap()
         .to_bytes();
     let remote_toml = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \".secret enc\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"+e .secret\"\n",
         vcfg_remote.vault_id, vcfg_remote.password_slot, vcfg_remote.recovery_slot
     );
-    let mock_remote = MockBareRepo::new(&remote_toml, &[("sec/.secret.dotler.enc", &remote_enc)]);
+    let mock_remote = MockBareRepo::new(&remote_toml, &[("sec/.secret.e.dotler", &remote_enc)]);
 
     let out = sb
         .bin_cmd_with_passphrase("shared-cli-clone-pass-999")
@@ -200,7 +200,7 @@ fn test_cli_git_clone_with_local_repo_override_rekeys_enc() {
     assert_eq!(cloned_cfg.vault.unwrap().vault_id, vcfg_local.vault_id);
 
     let cloned_enc =
-        EncryptedFile::from_bytes(&fs::read(cloned_dir.join("sec/.secret.dotler.enc")).unwrap())
+        EncryptedFile::from_bytes(&fs::read(cloned_dir.join("sec/.secret.e.dotler")).unwrap())
             .unwrap();
     assert_eq!(cloned_enc.vault_id, vkey_local.vault_id_bytes());
     assert_eq!(
@@ -225,8 +225,8 @@ os-mac = "."
 os-win = "."
 os-bsd = "."
 files = """
-nested/app.env
-fresh/new.env
++ nested/app.env
++ fresh/new.env
 """
 "#;
     let mock_remote = MockBareRepo::new(
@@ -322,7 +322,7 @@ os-nux = "~"
 os-mac = "~"
 os-win = "~"
 os-bsd = "~"
-files = ".bashrc"
+files = "+ .bashrc"
 "#;
     let mock_remote = MockBareRepo::new(remote_toml, &[("shell/.bashrc", b"export HI=1\n")]);
 

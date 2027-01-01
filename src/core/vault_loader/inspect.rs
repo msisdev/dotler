@@ -15,7 +15,7 @@ use super::reports::{VaultLsReport, VaultRepoStatusEntry};
 use super::targets::walk_group_files;
 
 /// Returns `true` if any group matching `groups` (or any group when `groups` is empty)
-/// has an effective `enc` (`enc=cont` / `enc=full`) selection rule.
+/// has an effective encrypted (`+e`, `+et`, `+ee`, `+eet`) selection rule.
 pub fn has_encrypted_rules_for_groups(repo_cfg: &RepoConfig, groups: &[String]) -> bool {
     for (g_name, g) in &repo_cfg.groups {
         if !groups.is_empty() && !groups.iter().any(|f| group_matches_filter(g_name, f)) {
@@ -30,12 +30,12 @@ pub fn has_encrypted_rules_for_groups(repo_cfg: &RepoConfig, groups: &[String]) 
     false
 }
 
-/// Returns `true` if any group in `repo_cfg` has an effective `enc` selection rule.
+/// Returns `true` if any group in `repo_cfg` has an effective encrypted selection rule.
 pub fn has_encrypted_rules(repo_cfg: &RepoConfig) -> bool {
     has_encrypted_rules_for_groups(repo_cfg, &[])
 }
 
-/// Returns `true` if `path` has a recognized encrypted dotfile suffix (`.dotler.enc` or `.dotler.fenc`).
+/// Returns `true` if `path` has a recognized encrypted dotfile suffix (`.e.dotler` or `.ee.dotler`).
 pub fn is_encrypted_repo_extension(path: &Path) -> bool {
     path.file_name().and_then(|s| s.to_str()).is_some_and(|n| {
         crate::crypto::is_content_enc_name(n) || crate::crypto::is_full_enc_name(n)
@@ -46,8 +46,12 @@ fn is_legacy_encrypted_archive(path: &Path, expected_vid: Option<&str>) -> bool 
     let Some(fname) = path.file_name().map(|n| n.to_string_lossy()) else {
         return false;
     };
-    (fname.ends_with(crate::crypto::LEGACY_CONTENT_ENC_SUFFIX)
-        || fname.ends_with(crate::crypto::LEGACY_FULL_ENC_SUFFIX))
+    (crate::crypto::LEGACY_CONTENT_ENC_SUFFIXES
+        .iter()
+        .any(|s| fname.ends_with(s))
+        || crate::crypto::LEGACY_FULL_ENC_SUFFIXES
+            .iter()
+            .any(|s| fname.ends_with(s)))
         && fs::read(path).ok().is_some_and(|bytes| {
             crate::crypto::is_legacy_dotler_archive_bytes(&bytes, expected_vid)
         })
@@ -78,7 +82,7 @@ where
 }
 
 /// Returns `true` if any group matching `groups` (or any group when `groups` is empty)
-/// contains a `.dotler.enc`, `.dotler.fenc`, or vault-matching legacy `.enc`/`.fenc` archive.
+/// contains a `.e.dotler`, `.ee.dotler`, or vault-matching legacy (`.dotler.enc`/`.dotler.fenc`/`.enc`/`.fenc`) archive.
 pub fn has_encrypted_repo_files_for_groups(
     repo_path: &Path,
     repo_cfg: &RepoConfig,
@@ -104,8 +108,8 @@ pub fn has_encrypted_repo_files_for_tidy_groups(
     })
 }
 
-/// Returns `true` if any group directory in `repo_path` contains a `.dotler.enc`, `.dotler.fenc`,
-/// or vault-matching legacy `.enc`/`.fenc` archive.
+/// Returns `true` if any group directory in `repo_path` contains a `.e.dotler`, `.ee.dotler`,
+/// or vault-matching legacy (`.dotler.enc`/`.dotler.fenc`/`.enc`/`.fenc`) archive.
 pub fn has_encrypted_repo_files(repo_path: &Path, repo_cfg: &RepoConfig) -> bool {
     has_encrypted_repo_files_for_groups(repo_path, repo_cfg, &[])
 }

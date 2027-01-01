@@ -22,7 +22,7 @@ fn test_import_fresh_files_to_repo_atomic_staging() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "script.sh"
+files = "+ script.sh"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -63,7 +63,7 @@ recovery_slot = "{}"
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "secret.txt enc"
+files = "+e secret.txt"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );
@@ -80,7 +80,7 @@ files = "secret.txt enc"
     assert_eq!(report1.processed, 1);
 
     let enc_bytes_1 = sandbox
-        .read_repo_file("secret/secret.txt.dotler.enc")
+        .read_repo_file("secret/secret.txt.e.dotler")
         .unwrap();
 
     // Re-plan and re-import identical content
@@ -90,7 +90,7 @@ files = "secret.txt enc"
     assert_eq!(report2.processed, 0);
 
     let enc_bytes_2 = sandbox
-        .read_repo_file("secret/secret.txt.dotler.enc")
+        .read_repo_file("secret/secret.txt.e.dotler")
         .unwrap();
     assert_eq!(enc_bytes_1, enc_bytes_2);
 }
@@ -111,7 +111,7 @@ recovery_slot = "{}"
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "secret.txt enc"
+files = "+e secret.txt"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );
@@ -130,7 +130,7 @@ files = "secret.txt enc"
     assert_eq!(report2.processed, 1);
 
     let enc_bytes = sandbox
-        .read_repo_file("secret/secret.txt.dotler.enc")
+        .read_repo_file("secret/secret.txt.e.dotler")
         .unwrap();
     let enc_file = EncryptedFile::from_bytes(&enc_bytes).unwrap();
     let decrypted = vault_key.decrypt_file(&enc_file).unwrap();
@@ -148,8 +148,8 @@ os-nux = "~"
 os-mac = "~"
 os-win = "~"
 files = """
-file1.txt
-file2.txt
++ file1.txt
++ file2.txt
 """
 "#;
     sandbox.write_dotler_toml(toml);
@@ -191,7 +191,7 @@ fn test_import_files_upserts_synced_files_on_hash_match() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = ".bashrc"
+files = "+ .bashrc"
 "#;
     let repo_config = RepoConfig::parse(toml).unwrap();
     let engine = sandbox.sync_engine(&repo_config, None);
@@ -235,7 +235,7 @@ fn test_sync_wildcard_home_filters_internal_state_and_git() {
     fs::create_dir_all(&internal_repo).unwrap();
     fs::write(
         internal_repo.join("dotler.toml"),
-        "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"*\"\n",
+        "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+ *\"\n",
     )
     .unwrap();
 
@@ -244,7 +244,7 @@ fn test_sync_wildcard_home_filters_internal_state_and_git() {
 os-nux = "~"
 os-win = "~"
 os-mac = "~"
-files = "*"
+files = "+ *"
 "#;
     let repo_config = RepoConfig::parse(toml).unwrap();
     let engine = SyncEngine::new(
@@ -327,14 +327,14 @@ os-nux = "~/.config/notes"
 os-mac = "~/.config/notes"
 os-win = "~/.config/notes"
 os-bsd = "~/.config/notes"
-files = "*"
+files = "+ *"
 
 [secrets]
 os-nux = "~/.config/secrets"
 os-mac = "~/.config/secrets"
 os-win = "~/.config/secrets"
 os-bsd = "~/.config/secrets"
-files = "* enc"
+files = "+e *"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );
@@ -351,12 +351,7 @@ files = "* enc"
     assert_eq!(initial_imp.processed, 3);
     assert!(sandbox.repo_dir.join("notes/old.md").is_file());
     assert!(sandbox.repo_dir.join("notes/nested/moved.md").is_file());
-    assert!(
-        sandbox
-            .repo_dir
-            .join("secrets/old.key.dotler.enc")
-            .is_file()
-    );
+    assert!(sandbox.repo_dir.join("secrets/old.key.e.dotler").is_file());
 
     // Delete old.md and old.key, rename nested/moved.md -> renamed.md, and add un-exported remote file.
     fs::remove_file(sandbox.home_dir.join(".config/notes/old.md")).unwrap();
@@ -372,7 +367,7 @@ files = "* enc"
     assert!(!sandbox.repo_dir.join("notes/old.md").exists());
     assert!(!sandbox.repo_dir.join("notes/nested/moved.md").exists());
     assert!(!sandbox.repo_dir.join("notes/nested").exists());
-    assert!(!sandbox.repo_dir.join("secrets/old.key.dotler.enc").exists());
+    assert!(!sandbox.repo_dir.join("secrets/old.key.e.dotler").exists());
     assert!(sandbox.repo_dir.join("notes/renamed.md").is_file());
     assert!(
         sandbox

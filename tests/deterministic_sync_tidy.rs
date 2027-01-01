@@ -29,7 +29,7 @@ recovery_slot = "{}"
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "secret.txt enc"
+files = "+e secret.txt"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );
@@ -46,7 +46,7 @@ files = "secret.txt enc"
 
     assert!(sandbox.read_repo_file("secret/secret.txt").is_none());
     let enc_bytes = sandbox
-        .read_repo_file("secret/secret.txt.dotler.enc")
+        .read_repo_file("secret/secret.txt.e.dotler")
         .unwrap();
     let enc_file = EncryptedFile::from_bytes(&enc_bytes).unwrap();
     let dec = vault_key.decrypt_file(&enc_file).unwrap();
@@ -69,7 +69,7 @@ recovery_slot = "{}"
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "secret.txt"
+files = "+ secret.txt"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );
@@ -77,7 +77,7 @@ files = "secret.txt"
     let config = RepoConfig::parse(&toml).unwrap();
 
     let enc = vault_key.encrypt_file(b"secret-plain\n").unwrap();
-    sandbox.write_repo_file("secret/secret.txt.dotler.enc", &enc.to_bytes());
+    sandbox.write_repo_file("secret/secret.txt.e.dotler", &enc.to_bytes());
 
     let engine = sandbox.sync_engine(&config, Some(&vault_key));
     let report = engine
@@ -87,7 +87,7 @@ files = "secret.txt"
 
     assert!(
         sandbox
-            .read_repo_file("secret/secret.txt.dotler.enc")
+            .read_repo_file("secret/secret.txt.e.dotler")
             .is_none()
     );
     let plain = sandbox.read_repo_file("secret/secret.txt").unwrap();
@@ -104,7 +104,7 @@ fn test_tidy_orphan_keep_policy_preserves_os_file() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "active.sh"
+files = "+ active.sh"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -148,7 +148,7 @@ fn test_tidy_orphan_purge_policy_deletes_os_file() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "active.sh"
+files = "+ active.sh"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -191,7 +191,7 @@ fn test_tidy_strict_physical_isolation_from_installed_files() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "active.sh"
+files = "+ active.sh"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -233,8 +233,8 @@ os-mac = "~/.config/editor"
 os-win = "~/.config/editor"
 os-bsd = "~/.config/editor"
 files = """
-!*
-lua/core/options.lua
+- *
++ lua/core/options.lua
 """
 "#;
     sandbox.write_dotler_toml(toml_partial);
@@ -283,7 +283,7 @@ os-nux = "~/.config/editor"
 os-mac = "~/.config/editor"
 os-win = "~/.config/editor"
 os-bsd = "~/.config/editor"
-files = "!*"
+files = "- *"
 "#;
     sandbox.write_dotler_toml(toml_empty);
     let config_empty = RepoConfig::parse(toml_empty).unwrap();
@@ -335,14 +335,14 @@ os-nux = "~/.config/notes"
 os-mac = "~/.config/notes"
 os-win = "~/.config/notes"
 os-bsd = "~/.config/notes"
-files = "*"
+files = "+ *"
 
 [secrets]
 os-nux = "~/.config/secrets"
 os-mac = "~/.config/secrets"
 os-win = "~/.config/secrets"
 os-bsd = "~/.config/secrets"
-files = "* enc"
+files = "+e *"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );
@@ -373,12 +373,7 @@ files = "* enc"
 
     assert!(!sandbox.repo_dir.join("notes/deep/deleted.md").exists());
     assert!(!sandbox.repo_dir.join("notes/deep").exists());
-    assert!(
-        !sandbox
-            .repo_dir
-            .join("secrets/gone.key.dotler.enc")
-            .exists()
-    );
+    assert!(!sandbox.repo_dir.join("secrets/gone.key.e.dotler").exists());
     assert!(sandbox.repo_dir.join("notes/keep.md").is_file());
     assert!(sandbox.repo_dir.join("notes/remote_new.md").is_file());
 
@@ -422,7 +417,7 @@ os-nux = "~/.config/app"
 os-mac = "~/.config/app"
 os-win = "~/.config/app"
 os-bsd = "~/.config/app"
-files = "!*"
+files = "- *"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();

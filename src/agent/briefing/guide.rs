@@ -28,23 +28,25 @@ pub const SHARED_OPERATIONAL_GUIDE: &str = r#"## 2. Group Layout & Selection Rul
   2. Specific OS/distro: `os-arch`, `os-debian`, `os-ubuntu`, `os-fedora`, `os-nixos`, `os-alpine`, `os-freebsd`, `os-openbsd`
   3. OS family fallback: `os-nux`, `os-mac`, `os-win`, `os-bsd`
 - Dotted Sub-Groups: `[vault.sleep]` stores under `vault/sleep/` and derives `<root_path>/sleep`. Define path keys ONLY on top-level `[vault]` (`files` is optional on root). Passing `vault` on CLI targets `vault` and all `vault.*` sub-groups.
-- Selection Rules (Allowlist by Default, Last-Match-Wins):
-  - Unmatched files are ignored by default. Do not prepend `!*` for single files, and never use `*` on `~`.
-  - `<pattern>`: plaintext (`<group>/<rel_path>`)
-  - `<pattern> enc` (or `enc=cont`): content-encrypted (`<group>/<rel_path>.dotler.enc`)
-  - `<pattern> enc=full`: path+content-encrypted (`<group>/<32-hex>.dotler.fenc`; prefer wildcards so filenames stay out of `dotler.toml`)
-  - `<pattern> tpl`: UTF-8 `{{ $HOME }}` <-> OS home path substitution (combinable with `enc` / `enc=full`, order-independent)
-  - `!<pattern>`: exclude (no trailing attributes; later lines override earlier lines)
+- Selection Rules (Allowlist by Default, Last-Match-Wins, 2-column `<mode> <pattern>`):
+  - Unmatched files are ignored by default. Do not prepend `- *` for single files, and never use `+ *` on `~`.
+  - `+ <pattern>`: plaintext (`<group>/<rel_path>`)
+  - `+t <pattern>`: UTF-8 `{{ $HOME }}` <-> OS home path template (`<group>/<rel_path>`)
+  - `+e <pattern>`: content-encrypted (`<group>/<rel_path>.e.dotler`)
+  - `+et <pattern>` / `+te <pattern>`: content-encrypted + template (`<group>/<rel_path>.e.dotler`)
+  - `+ee <pattern>`: path+content full-encrypted (`<group>/<32-hex>.ee.dotler`; prefer wildcards so filenames stay out of `dotler.toml`)
+  - `+eet <pattern>` / `+tee <pattern>`: full-encrypted + template (`<group>/<32-hex>.ee.dotler`)
+  - `- <pattern>`: exclude (no modifiers allowed after `-`; later lines override earlier lines)
 
 ```text
-# Pattern A: Select specific files only (no `*` or `!*` needed)
+# Pattern A: Select specific files only (no `+ *` or `- *` needed)
 [shell]
 os-nux = "~"
 os-mac = "~"
 files = """
-.zshrc
-.gitconfig tpl
-.netrc enc
++  .zshrc
++t .gitconfig
++e .netrc
 """
 
 # Pattern B: Track an entire app directory, then override specific files
@@ -52,9 +54,9 @@ files = """
 os-nux = "~/.config/gh"
 os-mac = "~/.config/gh"
 files = """
-*
-hosts.yml enc
-!*.log
++  *
++e hosts.yml
+-  *.log
 """
 
 # Pattern C: Encrypt project-local files in current working directory
@@ -63,8 +65,8 @@ os-nux = "."
 os-mac = "."
 os-win = "."
 files = """
-.env enc
-.env.* enc=full
++e  .env
++ee .env.*
 """
 
 # Pattern D: Partition subfolders via dotted sub-groups (paths on top-level only)
@@ -72,10 +74,10 @@ files = """
 os-nux = "./notes"
 os-mac = "./notes"
 os-win = "./notes"
-files = "* enc=full"
+files = "+ee *"
 
 [vault.sleep]
-files = "* enc=full"
+files = "+ee *"
 ```
 
 ## 3. Standard Operational Guidelines & Command Cheatsheet

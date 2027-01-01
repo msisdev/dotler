@@ -55,7 +55,7 @@ impl InteractiveSandbox {
 
         let remote_toml = r#"[nvim]
 default = "~/.config/nvim"
-files = "*"
+files = "+ *"
 "#;
         fs::write(worktree.join("dotler.toml"), remote_toml).unwrap();
         fs::write(
@@ -124,11 +124,11 @@ fn test_overwrite_focused_preview_and_summary_footer_counts() {
 
     let toml_str = r#"[nvim]
 default = "~/.config/nvim"
-files = "*"
+files = "+ *"
 
 [bash]
 default = "~/.config/bash"
-files = "*"
+files = "+ *"
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_str).unwrap();
 
@@ -206,7 +206,7 @@ fn test_create_only_summary_footer_and_yes_confirmation_or_cancel() {
 
     let toml_str = r#"[nvim]
 default = "~/.config/nvim"
-files = "*"
+files = "+ *"
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_str).unwrap();
 
@@ -272,7 +272,7 @@ fn test_non_tty_without_yes_or_json_blocks_deadlock_with_exit_code_2() {
 
     let toml_str = r#"[nvim]
 default = "~/.config/nvim"
-files = "*"
+files = "+ *"
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_str).unwrap();
 
@@ -297,7 +297,7 @@ fn test_yes_flag_and_progress_across_all_6_mutating_commands() {
 
     let toml_str = r#"[nvim]
 default = "~/.config/nvim"
-files = "*"
+files = "+ *"
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_str).unwrap();
 
@@ -328,8 +328,8 @@ files = "*"
     let toml_exclude = r#"[nvim]
 default = "~/.config/nvim"
 files = """
-*
-!file4.lua
++ *
+- file4.lua
 """
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_exclude).unwrap();

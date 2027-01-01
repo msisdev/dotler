@@ -77,14 +77,14 @@ fn install_remote_decrypts_enc_and_enc_tpl_and_rejects_locked_vault() {
         .to_bytes();
 
     let remote_toml = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"\"\"\n.env enc\n.path_env enc tpl\n\"\"\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"\"\"\n+e  .env\n+et .path_env\n\"\"\"\n",
         vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
     );
     let (_git_tmp, url) = create_test_bare_repo(
         &remote_toml,
         &[
-            ("sec/.env.dotler.enc", &enc_plain),
-            ("sec/.path_env.dotler.enc", &enc_tpl),
+            ("sec/.env.e.dotler", &enc_plain),
+            ("sec/.path_env.e.dotler", &enc_tpl),
         ],
     );
 
@@ -143,21 +143,21 @@ os-nux = "~/.config/app1"
 os-mac = "~/.config/app1"
 os-win = "~/.config/app1"
 os-bsd = "~/.config/app1"
-files = "config.toml"
+files = "+ config.toml"
 
 [app2]
 os-nux = "~/.config/app2"
 os-mac = "~/.config/app2"
 os-win = "~/.config/app2"
 os-bsd = "~/.config/app2"
-files = "config.toml"
+files = "+ config.toml"
 
 [fresh]
 os-nux = "~/.config/fresh"
 os-mac = "~/.config/fresh"
 os-win = "~/.config/fresh"
 os-bsd = "~/.config/fresh"
-files = "nested/new.conf"
+files = "+ nested/new.conf"
 "#;
     let (_git_tmp, url) = create_test_bare_repo(
         remote_toml,
@@ -215,8 +215,8 @@ os-mac = "."
 os-win = "."
 os-bsd = "."
 files = """
-sub/existing.env
-fresh/nested/new.env
++ sub/existing.env
++ fresh/nested/new.env
 """
 "#;
     let (_git_tmp, url) = create_test_bare_repo(

@@ -19,7 +19,7 @@ fn write_vault_manifest(dir: &Path, vcfg: &VaultConfig, group_name: Option<&str>
     );
     if let Some(group) = group_name {
         content.push_str(&format!(
-            "\n[{group}]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"* enc\"\n"
+            "\n[{group}]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e *\"\n"
         ));
     }
     write_file_safe(&dir.join("dotler.toml"), content.as_bytes()).unwrap();
@@ -51,15 +51,15 @@ fn test_rotate_vault_passphrases_updates_all_matching_repos_and_keyring() {
 
     let enc_a = vkey_a.encrypt_file(b"secret-a-payload").unwrap().to_bytes();
     let enc_b = vkey_b.encrypt_file(b"secret-b-payload").unwrap().to_bytes();
-    write_file_safe(&repo_a.join("shell/token.dotler.enc"), &enc_a).unwrap();
-    write_file_safe(&repo_b.join("shell/token.dotler.enc"), &enc_b).unwrap();
+    write_file_safe(&repo_a.join("shell/token.e.dotler"), &enc_a).unwrap();
+    write_file_safe(&repo_b.join("shell/token.e.dotler"), &enc_b).unwrap();
 
     write_vault_manifest(&repo_a, &vcfg_a, Some("shell"));
     write_vault_manifest(&repo_b, &vcfg_b, Some("shell"));
     write_vault_manifest(&repo_other, &vcfg_other, Some("shell"));
     write_file_safe(
         &repo_plain.join("dotler.toml"),
-        b"[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"*\"\n",
+        b"[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+ *\"\n",
     )
     .unwrap();
 
@@ -101,7 +101,7 @@ fn test_rotate_vault_passphrases_updates_all_matching_repos_and_keyring() {
         (&repo_a, &enc_a, b"secret-a-payload".as_slice()),
         (&repo_b, &enc_b, b"secret-b-payload".as_slice()),
     ] {
-        let disk_enc = fs::read(repo_dir.join("shell/token.dotler.enc")).unwrap();
+        let disk_enc = fs::read(repo_dir.join("shell/token.e.dotler")).unwrap();
         assert_eq!(&disk_enc, orig_enc);
         let vcfg = RepoConfig::load(&repo_dir.join("dotler.toml"))
             .unwrap()
@@ -208,7 +208,7 @@ fn test_rotate_vault_recovery_syncs_shared_vault_id_repos_without_touching_ciphe
         .encrypt_full_file("sub/hidden.key", b"hidden-b")
         .unwrap();
     let fenc_bytes = fenc_file.to_bytes();
-    write_file_safe(&repo_a.join("sec/a.dotler.enc"), &enc_a).unwrap();
+    write_file_safe(&repo_a.join("sec/a.e.dotler"), &enc_a).unwrap();
     write_file_safe(&repo_b.join("sec").join(&fenc_name), &fenc_bytes).unwrap();
 
     write_vault_manifest(&repo_a, &vcfg_shared, Some("sec"));
@@ -240,7 +240,7 @@ fn test_rotate_vault_recovery_syncs_shared_vault_id_repos_without_touching_ciphe
     assert_ne!(report.new_mnemonic, old_mnemonic.phrase());
 
     // Ciphertexts are untouched byte-for-byte
-    assert_eq!(fs::read(repo_a.join("sec/a.dotler.enc")).unwrap(), enc_a);
+    assert_eq!(fs::read(repo_a.join("sec/a.e.dotler")).unwrap(), enc_a);
     assert_eq!(
         fs::read(repo_b.join("sec").join(&fenc_name)).unwrap(),
         fenc_bytes
@@ -305,7 +305,7 @@ fn test_rotate_vault_key_rekeys_enc_and_fenc_across_shared_repos_and_updates_key
     let (old_fenc_name, fenc_b) = vkey_shared
         .encrypt_full_file("nested/client.pem", b"full-secret-b")
         .unwrap();
-    write_file_safe(&repo_a.join("sec/token.dotler.enc"), &enc_a.to_bytes()).unwrap();
+    write_file_safe(&repo_a.join("sec/token.e.dotler"), &enc_a.to_bytes()).unwrap();
     write_file_safe(&repo_b.join("sec").join(&old_fenc_name), &fenc_b.to_bytes()).unwrap();
 
     write_vault_manifest(&repo_a, &vcfg_shared, Some("sec"));
@@ -387,7 +387,7 @@ fn test_rotate_vault_key_rekeys_enc_and_fenc_across_shared_repos_and_updates_key
         .unwrap(&new_pass_sec, Some(&report.vault_id))
         .unwrap();
     let rekeyed_enc =
-        EncryptedFile::from_bytes(&fs::read(repo_a.join("sec/token.dotler.enc")).unwrap()).unwrap();
+        EncryptedFile::from_bytes(&fs::read(repo_a.join("sec/token.e.dotler")).unwrap()).unwrap();
     assert_eq!(rekeyed_enc.vault_id, new_key.vault_id_bytes());
     assert_eq!(
         new_key
@@ -428,10 +428,10 @@ fn test_rotate_vault_key_fail_fast_on_tampered_file_leaves_disk_untouched() {
     let mut enc_bytes = vkey.encrypt_file(b"intact").unwrap().to_bytes();
     let last = enc_bytes.len() - 1;
     enc_bytes[last] ^= 0xFF; // Tamper MAC tag
-    write_file_safe(&repo.join("sec/corrupt.dotler.enc"), &enc_bytes).unwrap();
+    write_file_safe(&repo.join("sec/corrupt.e.dotler"), &enc_bytes).unwrap();
 
     let manifest_content = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"* enc\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e *\"\n",
         vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
     );
     write_file_safe(&repo.join("dotler.toml"), manifest_content.as_bytes()).unwrap();
@@ -562,7 +562,7 @@ fn test_commit_rekey_and_manifests_rolls_back_on_manifest_write_failure() {
         .unwrap();
     let fenc_orig_bytes = old_fenc.to_bytes();
 
-    let enc_path = repo_a.join("sec/token.dotler.enc");
+    let enc_path = repo_a.join("sec/token.e.dotler");
     let old_fenc_path = repo_b.join("sec").join(&old_fenc_name);
     let new_fenc_name = new_vkey.derive_full_enc_filename("nested/client.key");
     let new_fenc_path = repo_b.join("sec").join(&new_fenc_name);
@@ -653,7 +653,7 @@ fn test_plan_repo_rekey_writes_propagates_unreadable_dir_error() {
     let (_, new_vkey, _) = init_vault(&new_pass).unwrap();
 
     write_file_safe(
-        &locked_sub.join("secret.dotler.enc"),
+        &locked_sub.join("secret.e.dotler"),
         &old_vkey.encrypt_file(b"hidden").unwrap().to_bytes(),
     )
     .unwrap();

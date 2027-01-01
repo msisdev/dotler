@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use super::{
     ENC_FILE_MIN_LEN, FENC_FILE_MIN_LEN, FULL_ENC_MAX_PATH_BYTES, FULL_ENC_SUFFIX,
-    LEGACY_FULL_ENC_SUFFIX, build_full_enc_aad, decode_hex_16,
+    LEGACY_FULL_ENC_SUFFIXES, build_full_enc_aad, decode_hex_16,
 };
 use crate::crypto::vault::{
     VaultError, VaultKey, XCHACHA_NONCE_LEN, bytes_to_hex, normalize_full_enc_rel_path,
@@ -125,7 +125,11 @@ impl VaultKey {
 
         let stem = file_name_or_stem
             .strip_suffix(FULL_ENC_SUFFIX)
-            .or_else(|| file_name_or_stem.strip_suffix(LEGACY_FULL_ENC_SUFFIX))
+            .or_else(|| {
+                LEGACY_FULL_ENC_SUFFIXES
+                    .iter()
+                    .find_map(|suffix| file_name_or_stem.strip_suffix(suffix))
+            })
             .unwrap_or(file_name_or_stem);
         let token_bytes = decode_hex_16(stem)?;
         let aad = build_full_enc_aad(&fenc.vault_id, &token_bytes);

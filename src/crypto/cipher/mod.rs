@@ -11,10 +11,10 @@ pub(crate) use self::base64::{base64_decode, base64_encode};
 pub use self::envelope::{EncryptedFile, FullEncryptedFile};
 pub use self::slot::{VAULT_SLOT_LEN, VaultSlot};
 
-pub const CONTENT_ENC_SUFFIX: &str = ".dotler.enc";
-pub const FULL_ENC_SUFFIX: &str = ".dotler.fenc";
-pub const LEGACY_CONTENT_ENC_SUFFIX: &str = ".enc";
-pub const LEGACY_FULL_ENC_SUFFIX: &str = ".fenc";
+pub const CONTENT_ENC_SUFFIX: &str = ".e.dotler";
+pub const FULL_ENC_SUFFIX: &str = ".ee.dotler";
+pub const LEGACY_CONTENT_ENC_SUFFIXES: &[&str] = &[".dotler.enc", ".enc"];
+pub const LEGACY_FULL_ENC_SUFFIXES: &[&str] = &[".dotler.fenc", ".fenc"];
 pub const ENC_FILE_MIN_LEN: usize = 48;
 pub const FENC_FILE_MIN_LEN: usize = 53;
 pub const FULL_ENC_TOKEN_HEX_LEN: usize = 32;
@@ -33,6 +33,15 @@ pub fn strip_content_enc_suffix(name: &str) -> Option<&str> {
     name.strip_suffix(CONTENT_ENC_SUFFIX)
 }
 
+pub fn strip_legacy_content_enc_suffix(name: &str) -> Option<&str> {
+    if is_content_enc_name(name) || is_full_enc_name(name) {
+        return None;
+    }
+    LEGACY_CONTENT_ENC_SUFFIXES
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+}
+
 fn is_valid_fenc_token_hex(stem: &str) -> bool {
     stem.len() == FULL_ENC_TOKEN_HEX_LEN
         && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -44,11 +53,13 @@ pub fn parse_fenc_filename_stem(name_or_stem: &str) -> Option<&str> {
 }
 
 pub fn parse_legacy_fenc_filename_stem(name_or_stem: &str) -> Option<&str> {
-    if name_or_stem.ends_with(FULL_ENC_SUFFIX) {
+    if is_full_enc_name(name_or_stem) || is_content_enc_name(name_or_stem) {
         return None;
     }
-    let stem = name_or_stem.strip_suffix(LEGACY_FULL_ENC_SUFFIX)?;
-    is_valid_fenc_token_hex(stem).then_some(stem)
+    LEGACY_FULL_ENC_SUFFIXES
+        .iter()
+        .find_map(|suffix| name_or_stem.strip_suffix(suffix))
+        .filter(|stem| is_valid_fenc_token_hex(stem))
 }
 
 pub fn is_legacy_dotler_archive_bytes(bytes: &[u8], expected_vid_hex: Option<&str>) -> bool {

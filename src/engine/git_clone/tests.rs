@@ -126,11 +126,11 @@ fn clone_repo_inner_with_local_vault_target_rekeys_enc_and_updates_manifest() {
         .unwrap()
         .to_bytes();
     let remote_toml = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \".token enc\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"+e .token\"\n",
         vcfg_remote.vault_id, vcfg_remote.password_slot, vcfg_remote.recovery_slot
     );
     let (_git_tmp, bare_url) =
-        create_test_bare_repo(&remote_toml, &[("sec/.token.dotler.enc", &enc_payload)]);
+        create_test_bare_repo(&remote_toml, &[("sec/.token.e.dotler", &enc_payload)]);
 
     let lock = DotlerLock::new(dotler_dir.join("dotler.lock"))
         .acquire(Duration::from_millis(500), Duration::from_millis(10))
@@ -161,7 +161,7 @@ fn clone_repo_inner_with_local_vault_target_rekeys_enc_and_updates_manifest() {
     assert_eq!(rep.destination, clone_dest);
 
     let cloned_enc =
-        EncryptedFile::from_bytes(&fs::read(clone_dest.join("sec/.token.dotler.enc")).unwrap())
+        EncryptedFile::from_bytes(&fs::read(clone_dest.join("sec/.token.e.dotler")).unwrap())
             .unwrap();
     assert_eq!(cloned_enc.vault_id, vkey_local.vault_id_bytes());
     assert_eq!(
@@ -183,7 +183,7 @@ fn clone_repo_inner_with_local_vault_target_rekeys_enc_and_updates_manifest() {
 #[test]
 fn resolve_selected_pairs_rejects_traversal_dotgit_empty_and_duplicate_aliases() {
     let repo_cfg = RepoConfig::parse(
-        "[a]\nos-nux = \"~/.a\"\nfiles = \"a.conf\"\n\n[b]\nos-nux = \"~/.b\"\nfiles = \"b.conf\"\n",
+        "[a]\nos-nux = \"~/.a\"\nfiles = \"+ a.conf\"\n\n[b]\nos-nux = \"~/.b\"\nfiles = \"+ b.conf\"\n",
     )
     .unwrap();
 
@@ -221,14 +221,14 @@ os-nux = \"~/.a\"
 os-mac = \"~/.a\"
 os-win = \"~/.a\"
 os-bsd = \"~/.a\"
-files = \"a.conf\"
+files = \"+ a.conf\"
 
 [b]
 os-nux = \"~/.b\"
 os-mac = \"~/.b\"
 os-win = \"~/.b\"
 os-bsd = \"~/.b\"
-files = \"b.conf\"
+files = \"+ b.conf\"
 ";
     let (_git_tmp, bare_url) = create_test_bare_repo(
         remote_toml,

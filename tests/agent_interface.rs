@@ -274,8 +274,8 @@ fn test_mcp_all_8_tools_execution() {
     let toml_content = r#"[shell]
 path = "~"
 files = """
-*
-!*.log
++ *
+- *.log
 """
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_content).unwrap();

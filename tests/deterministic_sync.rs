@@ -19,7 +19,7 @@ fn test_plan_all_synced_happy_path() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "test.sh"
+files = "+ test.sh"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -63,7 +63,7 @@ fn test_plan_detects_modified_locally() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "test.sh"
+files = "+ test.sh"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -107,7 +107,7 @@ fn test_plan_detects_modified_in_repo() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "test.sh"
+files = "+ test.sh"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -151,7 +151,7 @@ fn test_plan_detects_missing_locally() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "test.sh"
+files = "+ test.sh"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -193,7 +193,7 @@ fn test_plan_detects_missing_in_repo() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "test.sh"
+files = "+ test.sh"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -241,7 +241,7 @@ recovery_slot = "{}"
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "secret.txt enc"
+files = "+e secret.txt"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );
@@ -269,7 +269,7 @@ fn test_plan_detects_orphaned_synced_files() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "new.sh"
+files = "+ new.sh"
 "#;
     sandbox.write_dotler_toml(toml);
     let config = RepoConfig::parse(toml).unwrap();
@@ -330,8 +330,8 @@ fn test_unicode_space_paths_and_crlf_byte_preservation_roundtrip() {
     let manifest = r#"[koapp]
 default = "~/.config/한글 앱"
 files = """
-crlf.txt
-설정.conf tpl
++  crlf.txt
++t 설정.conf
 """
 "#;
     let config = RepoConfig::parse(manifest).unwrap();

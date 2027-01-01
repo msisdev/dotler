@@ -259,7 +259,7 @@ fn test_e2e_vault_init_import_from_git_url_and_local_sources() {
     );
     fs::write(
         repo_existing.join("dotler.toml"),
-        "[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"secret.txt enc\"\n",
+        "[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e secret.txt\"\n",
     )
     .unwrap();
     assert_eq!(
@@ -326,7 +326,7 @@ fn test_e2e_vault_init_import_from_git_url_and_local_sources() {
     );
     fs::write(
         rekey_same_pw_repo.join("dotler.toml"),
-        "[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"secret.txt enc\"\n",
+        "[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e secret.txt\"\n",
     )
     .unwrap();
     assert_eq!(
@@ -350,7 +350,7 @@ fn test_e2e_vault_init_import_from_git_url_and_local_sources() {
         Some(0)
     );
     let enc_before = EncryptedFile::from_bytes(
-        &fs::read(rekey_same_pw_repo.join("sec/secret.txt.dotler.enc")).unwrap(),
+        &fs::read(rekey_same_pw_repo.join("sec/secret.txt.e.dotler")).unwrap(),
     )
     .unwrap();
     assert_ne!(
@@ -378,7 +378,7 @@ fn test_e2e_vault_init_import_from_git_url_and_local_sources() {
     assert_eq!(rekey_json["data"]["rekeyed_files"], 1);
 
     let enc_after = EncryptedFile::from_bytes(
-        &fs::read(rekey_same_pw_repo.join("sec/secret.txt.dotler.enc")).unwrap(),
+        &fs::read(rekey_same_pw_repo.join("sec/secret.txt.e.dotler")).unwrap(),
     )
     .unwrap();
     assert_ne!(enc_before.vault_id, enc_after.vault_id);
@@ -457,7 +457,7 @@ fn test_user_plain_enc_non_collision_and_legacy_archive_tidy_migration() {
 
     let base_manifest = fs::read_to_string(repo_dir.join("dotler.toml")).unwrap();
     let manifest = format!(
-        "{base_manifest}\n[certs]\nos-nux = \"~/.config/certs\"\nos-mac = \"~/.config/certs\"\nos-win = \"~/.config/certs\"\nos-bsd = \"~/.config/certs\"\nfiles = \"*\"\n\n[sec]\nos-nux = \"~/.config/sec\"\nos-mac = \"~/.config/sec\"\nos-win = \"~/.config/sec\"\nos-bsd = \"~/.config/sec\"\nfiles = \"\"\"\napi.key enc\nnested/* enc=full\n\"\"\"\n"
+        "{base_manifest}\n[certs]\nos-nux = \"~/.config/certs\"\nos-mac = \"~/.config/certs\"\nos-win = \"~/.config/certs\"\nos-bsd = \"~/.config/certs\"\nfiles = \"+ *\"\n\n[sec]\nos-nux = \"~/.config/sec\"\nos-mac = \"~/.config/sec\"\nos-win = \"~/.config/sec\"\nos-bsd = \"~/.config/sec\"\nfiles = \"\"\"\n+e  api.key\n+e  legacy_v2.key\n+ee nested/*\n\"\"\"\n"
     );
     fs::write(repo_dir.join("dotler.toml"), &manifest).unwrap();
 
@@ -488,8 +488,8 @@ fn test_user_plain_enc_non_collision_and_legacy_archive_tidy_migration() {
         user_openssl_blob
     );
 
-    // 2. Seed legacy `.enc` and `.fenc` archives with matching `vault_id`:
-    //    `dotler check` flags them, and `dotler tidy` migrates them to `.dotler.enc` / `.dotler.fenc`.
+    // 2. Seed legacy `.enc`, `.dotler.enc`, `.fenc`, and `.dotler.fenc` archives with matching `vault_id`:
+    //    `dotler check` flags them, and `dotler tidy` migrates all of them to `.e.dotler` / `.ee.dotler`.
     let parsed_cfg = RepoConfig::load(&repo_dir.join("dotler.toml")).unwrap();
     let vcfg = parsed_cfg.vault.as_ref().unwrap();
     let slot = VaultSlot::from_base64(&vcfg.password_slot).unwrap();
@@ -506,6 +506,15 @@ fn test_user_plain_enc_non_collision_and_legacy_archive_tidy_migration() {
         .unwrap()
         .to_bytes();
     fs::write(repo_dir.join("sec/api.key.enc"), &legacy_enc_bytes).unwrap();
+    let legacy_dotler_enc_bytes = vkey
+        .encrypt_file(b"API_TOKEN=legacy_dotler_enc\n")
+        .unwrap()
+        .to_bytes();
+    fs::write(
+        repo_dir.join("sec/legacy_v2.key.dotler.enc"),
+        &legacy_dotler_enc_bytes,
+    )
+    .unwrap();
 
     let (modern_fenc_name, fenc_obj) = vkey
         .encrypt_full_file("nested/secret.pem", b"PEM_PAYLOAD=legacy_fenc\n")
@@ -513,6 +522,13 @@ fn test_user_plain_enc_non_collision_and_legacy_archive_tidy_migration() {
     let stem = modern_fenc_name.strip_suffix(FULL_ENC_SUFFIX).unwrap();
     let legacy_fenc_path = repo_dir.join("sec").join(format!("{stem}.fenc"));
     fs::write(&legacy_fenc_path, fenc_obj.to_bytes()).unwrap();
+
+    let (modern_fenc_name_v2, fenc_obj_v2) = vkey
+        .encrypt_full_file("nested/secret_v2.pem", b"PEM_PAYLOAD=legacy_dotler_fenc\n")
+        .unwrap();
+    let stem_v2 = modern_fenc_name_v2.strip_suffix(FULL_ENC_SUFFIX).unwrap();
+    let legacy_dotler_fenc_path = repo_dir.join("sec").join(format!("{stem_v2}.dotler.fenc"));
+    fs::write(&legacy_dotler_fenc_path, fenc_obj_v2.to_bytes()).unwrap();
 
     let chk_legacy = run_cli(&["check", "--json"], None);
     assert_eq!(chk_legacy.status.code(), Some(1));
@@ -527,9 +543,13 @@ fn test_user_plain_enc_non_collision_and_legacy_archive_tidy_migration() {
         String::from_utf8_lossy(&tidy_mig.stderr)
     );
     assert!(!repo_dir.join("sec/api.key.enc").exists());
-    assert!(repo_dir.join("sec/api.key.dotler.enc").is_file());
+    assert!(repo_dir.join("sec/api.key.e.dotler").is_file());
+    assert!(!repo_dir.join("sec/legacy_v2.key.dotler.enc").exists());
+    assert!(repo_dir.join("sec/legacy_v2.key.e.dotler").is_file());
     assert!(!legacy_fenc_path.exists());
     assert!(repo_dir.join("sec").join(&modern_fenc_name).is_file());
+    assert!(!legacy_dotler_fenc_path.exists());
+    assert!(repo_dir.join("sec").join(&modern_fenc_name_v2).is_file());
     // User's plain `openssl_backup.enc` remains untouched
     assert_eq!(
         fs::read(repo_dir.join("certs/openssl_backup.enc")).unwrap(),
@@ -546,7 +566,15 @@ fn test_user_plain_enc_non_collision_and_legacy_archive_tidy_migration() {
         b"API_TOKEN=legacy_enc\n"
     );
     assert_eq!(
+        fs::read(sec_os.join("legacy_v2.key")).unwrap(),
+        b"API_TOKEN=legacy_dotler_enc\n"
+    );
+    assert_eq!(
         fs::read(sec_os.join("nested/secret.pem")).unwrap(),
         b"PEM_PAYLOAD=legacy_fenc\n"
+    );
+    assert_eq!(
+        fs::read(sec_os.join("nested/secret_v2.pem")).unwrap(),
+        b"PEM_PAYLOAD=legacy_dotler_fenc\n"
     );
 }

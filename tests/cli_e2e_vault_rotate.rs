@@ -150,7 +150,7 @@ fn test_e2e_vault_rotate_recovery_and_rotate_key_full_lifecycle() {
     .unwrap();
     fs::write(
         repo_primary.join("dotler.toml"),
-        "[sec]\nos-nux = \"~/.mysecrets\"\nos-mac = \"~/.mysecrets\"\nos-win = \"~/.mysecrets\"\nfiles = \"\"\"\ntoken.env enc\nnested/* enc=full\n\"\"\"\n",
+        "[sec]\nos-nux = \"~/.mysecrets\"\nos-mac = \"~/.mysecrets\"\nos-win = \"~/.mysecrets\"\nfiles = \"\"\"\n+e  token.env\n+ee nested/*\n\"\"\"\n",
     )
     .unwrap();
 
@@ -195,7 +195,7 @@ fn test_e2e_vault_rotate_recovery_and_rotate_key_full_lifecycle() {
         .output()
         .unwrap();
     assert_eq!(import_out.status.code(), Some(0));
-    let enc_before = fs::read(repo_primary.join("sec/token.env.dotler.enc")).unwrap();
+    let enc_before = fs::read(repo_primary.join("sec/token.env.e.dotler")).unwrap();
 
     // 1. Rotate recovery mnemonic across repos sharing orig_vid without re-encrypting files
     let rot_rec_out = sandbox
@@ -230,7 +230,7 @@ fn test_e2e_vault_rotate_recovery_and_rotate_key_full_lifecycle() {
         .to_string();
     assert_ne!(rotated_mnemonic, orig_mnemonic);
     assert_eq!(
-        fs::read(repo_primary.join("sec/token.env.dotler.enc")).unwrap(),
+        fs::read(repo_primary.join("sec/token.env.e.dotler")).unwrap(),
         enc_before,
         "rotate recovery must not modify encrypted files"
     );
@@ -373,7 +373,7 @@ fn test_e2e_vault_rotate_key_fail_fast_preserves_manifests_and_encrypted_files()
     fs::write(sec_dir.join("bad.env"), b"BAD=1\n").unwrap();
     fs::write(
         repo.join("dotler.toml"),
-        "[sec]\nos-nux = \"~/.ffsecrets\"\nos-mac = \"~/.ffsecrets\"\nos-win = \"~/.ffsecrets\"\nfiles = \"* enc\"\n",
+        "[sec]\nos-nux = \"~/.ffsecrets\"\nos-mac = \"~/.ffsecrets\"\nos-win = \"~/.ffsecrets\"\nfiles = \"+e *\"\n",
     )
     .unwrap();
 
@@ -395,15 +395,15 @@ fn test_e2e_vault_rotate_key_fail_fast_preserves_manifests_and_encrypted_files()
         .unwrap();
     assert_eq!(imp.status.code(), Some(0));
 
-    // Tamper with bad.env.dotler.enc MAC tag
-    let bad_enc_path = repo.join("sec/bad.env.dotler.enc");
+    // Tamper with bad.env.e.dotler MAC tag
+    let bad_enc_path = repo.join("sec/bad.env.e.dotler");
     let mut bad_bytes = fs::read(&bad_enc_path).unwrap();
     let last = bad_bytes.len() - 1;
     bad_bytes[last] ^= 0xFF;
     fs::write(&bad_enc_path, &bad_bytes).unwrap();
 
     let manifest_before = fs::read_to_string(repo.join("dotler.toml")).unwrap();
-    let good_before = fs::read(repo.join("sec/good.env.dotler.enc")).unwrap();
+    let good_before = fs::read(repo.join("sec/good.env.e.dotler")).unwrap();
 
     let mut rot_child = sandbox
         .cmd()
@@ -425,7 +425,7 @@ fn test_e2e_vault_rotate_key_fail_fast_preserves_manifests_and_encrypted_files()
         manifest_before
     );
     assert_eq!(
-        fs::read(repo.join("sec/good.env.dotler.enc")).unwrap(),
+        fs::read(repo.join("sec/good.env.e.dotler")).unwrap(),
         good_before
     );
 }

@@ -182,7 +182,7 @@ pub fn rules_have_effective_full_encryption(rules: &[SelectionRule]) -> bool {
     })
 }
 
-/// Returns `(line_no, normalized_pattern)` for non-wildcard literal single-file rules using `enc=full`
+/// Returns `(line_no, normalized_pattern)` for non-wildcard literal single-file rules using `+ee`
 /// whose filenames remain visible in `dotler.toml` itself.
 pub fn find_literal_full_enc_rules(
     rules: &[SelectionRule],

@@ -464,7 +464,7 @@ mod windows_conpty_tests {
 
         fs::write(
             repo.join("dotler.toml"),
-            "[demo]\nos-win = \"~/.config/demo\"\nfiles = \"*\"\n",
+            "[demo]\nos-win = \"~/.config/demo\"\nfiles = \"+ *\"\n",
         )
         .unwrap();
         fs::create_dir_all(repo.join("demo")).unwrap();

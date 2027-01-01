@@ -9,9 +9,9 @@ use crate::config::repo::RepoConfig;
 use crate::config::state::write_file_safe;
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
-    CONTENT_ENC_SUFFIX, EncryptedFile, FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIX, VaultKey,
-    is_content_enc_name, is_full_enc_name, is_legacy_dotler_archive_bytes,
-    parse_legacy_fenc_filename_stem,
+    CONTENT_ENC_SUFFIX, EncryptedFile, FullEncryptedFile, VaultKey, is_content_enc_name,
+    is_full_enc_name, is_legacy_dotler_archive_bytes, parse_legacy_fenc_filename_stem,
+    strip_legacy_content_enc_suffix,
 };
 use crate::engine::EngineError;
 
@@ -47,7 +47,7 @@ impl<'a> RekeyKeys<'a> {
         if is_full_enc_name(fname) {
             return self.rekey_full_enc(repo_path, entry_path, fname, false);
         }
-        if let Some(stem) = fname.strip_suffix(LEGACY_CONTENT_ENC_SUFFIX) {
+        if let Some(stem) = strip_legacy_content_enc_suffix(fname) {
             return self.rekey_legacy_content_enc(repo_path, entry_path, stem);
         }
         if parse_legacy_fenc_filename_stem(fname).is_some() {
@@ -172,8 +172,8 @@ fn rollback_rekey_commit(
 }
 
 /// Commits planned re-keying writes and updated manifests in three rollback-safe phases:
-/// 1. Write non-colliding new files (such as newly derived `.dotler.fenc` paths) while preserving old files.
-/// 2. Snapshot and replace existing files (such as `.dotler.enc`) and `dotler.toml` manifests,
+/// 1. Write non-colliding new files (such as newly derived `.ee.dotler` paths) while preserving old files.
+/// 2. Snapshot and replace existing files (such as `.e.dotler`) and `dotler.toml` manifests,
 ///    rolling back all modified manifests/files and removing newly created files if any write fails.
 /// 3. Delete superseded old paths only after every file and manifest has been persisted.
 pub(super) fn commit_rekey_and_manifests_with_writer<F>(

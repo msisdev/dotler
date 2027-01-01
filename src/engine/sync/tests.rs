@@ -30,7 +30,7 @@ fn observer_cancellation_guarantees_zero_disk_mutation() {
     fs::write(home_dir.join(".bashrc"), b"local content\n").unwrap();
     fs::write(repo_dir.join("shell/.bashrc"), b"repo content\n").unwrap();
 
-    let toml = "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \".bashrc\"\n";
+    let toml = "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \"+ .bashrc\"\n";
     let repo_cfg = RepoConfig::parse(toml).unwrap();
     let state_db = StateDb::open(&tmp.path().join("state.db")).unwrap();
     let lock = DotlerLock::new(tmp.path().join("dotler.lock"))
@@ -98,7 +98,7 @@ fn import_prunes_locally_deleted_files_and_preserves_unexported_remote_files() {
     fs::write(notes_dir.join("keep.md"), b"keep\n").unwrap();
     fs::write(notes_dir.join("sub/old.md"), b"old\n").unwrap();
 
-    let toml = "[notes]\nos-nux = \"~/.config/notes\"\nos-mac = \"~/.config/notes\"\nos-win = \"~/.config/notes\"\nos-bsd = \"~/.config/notes\"\nfiles = \"*\"\n";
+    let toml = "[notes]\nos-nux = \"~/.config/notes\"\nos-mac = \"~/.config/notes\"\nos-win = \"~/.config/notes\"\nos-bsd = \"~/.config/notes\"\nfiles = \"+ *\"\n";
     let repo_cfg = RepoConfig::parse(toml).unwrap();
     let state_db = StateDb::open(&tmp.path().join("state.db")).unwrap();
     let lock = DotlerLock::new(tmp.path().join("dotler.lock"))
@@ -198,7 +198,7 @@ fn import_force_and_corrupted_or_foreign_enc_reencrypt_even_when_db_hash_matches
     let (_, vkey_b, _) = crate::crypto::vault::init_vault(&pass_b).unwrap();
 
     let toml = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"secret.env enc\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"+e secret.env\"\n",
         vcfg_a.vault_id, vcfg_a.password_slot, vcfg_a.recovery_slot
     );
     let repo_cfg = RepoConfig::parse(&toml).unwrap();
@@ -233,20 +233,20 @@ fn import_force_and_corrupted_or_foreign_enc_reencrypt_even_when_db_hash_matches
     assert_eq!(rep2.processed, 0);
 
     // 3. `force = true` forces re-encryption even with identical db_hash
-    let before_bytes = fs::read(repo_dir.join("sec/secret.env.dotler.enc")).unwrap();
+    let before_bytes = fs::read(repo_dir.join("sec/secret.env.e.dotler")).unwrap();
     let mut obs = NoopObserver;
     let rep_force = engine
         .import_files_with_options(&plans2, &lock, true, false, &mut obs)
         .unwrap();
     assert_eq!(rep_force.processed, 1);
     assert_eq!(rep_force.skipped, 0);
-    let after_force_bytes = fs::read(repo_dir.join("sec/secret.env.dotler.enc")).unwrap();
+    let after_force_bytes = fs::read(repo_dir.join("sec/secret.env.e.dotler")).unwrap();
     assert_ne!(before_bytes, after_force_bytes);
 
-    // 4. Replace repo .dotler.enc with foreign-vault ciphertext while db_hash still matches OS file:
+    // 4. Replace repo .e.dotler with foreign-vault ciphertext while db_hash still matches OS file:
     //    normal import preserves O(1) db_hash bypass, while `--force` re-encrypts under vkey_a.
     let foreign_enc = vkey_b.encrypt_file(secret_bytes).unwrap().to_bytes();
-    fs::write(repo_dir.join("sec/secret.env.dotler.enc"), &foreign_enc).unwrap();
+    fs::write(repo_dir.join("sec/secret.env.e.dotler"), &foreign_enc).unwrap();
     let plans_foreign = engine.plan(None, &lock).unwrap();
     let rep_foreign_normal = engine.import_files(&plans_foreign, &lock, false).unwrap();
     assert_eq!(rep_foreign_normal.skipped, 1);
@@ -256,20 +256,20 @@ fn import_force_and_corrupted_or_foreign_enc_reencrypt_even_when_db_hash_matches
         .unwrap();
     assert_eq!(rep_foreign_force.processed, 1);
     let healed_foreign =
-        EncryptedFile::from_bytes(&fs::read(repo_dir.join("sec/secret.env.dotler.enc")).unwrap())
+        EncryptedFile::from_bytes(&fs::read(repo_dir.join("sec/secret.env.e.dotler")).unwrap())
             .unwrap();
     assert_eq!(healed_foreign.vault_id, vkey_a.vault_id_bytes());
 
-    // 5. Corrupt repo .dotler.enc header while db_hash matches OS file:
-    //    `--force` restores a valid .dotler.enc archive decryptable under vkey_a.
-    fs::write(repo_dir.join("sec/secret.env.dotler.enc"), b"corrupt-data").unwrap();
+    // 5. Corrupt repo .e.dotler header while db_hash matches OS file:
+    //    `--force` restores a valid .e.dotler archive decryptable under vkey_a.
+    fs::write(repo_dir.join("sec/secret.env.e.dotler"), b"corrupt-data").unwrap();
     let plans_corrupt = engine.plan(None, &lock).unwrap();
     let rep_corrupt = engine
         .import_files_with_options(&plans_corrupt, &lock, true, false, &mut obs)
         .unwrap();
     assert_eq!(rep_corrupt.processed, 1);
     let healed_corrupt =
-        EncryptedFile::from_bytes(&fs::read(repo_dir.join("sec/secret.env.dotler.enc")).unwrap())
+        EncryptedFile::from_bytes(&fs::read(repo_dir.join("sec/secret.env.e.dotler")).unwrap())
             .unwrap();
     assert_eq!(
         vkey_a
@@ -292,7 +292,7 @@ fn import_preview_does_not_misclassify_multi_dot_filename_overwrite() {
     fs::write(repo_dir.join("app/config"), b"unrelated\n").unwrap();
     fs::write(home_dir.join("config.toml"), b"key = 1\n").unwrap();
 
-    let toml = "[app]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"config.toml\"\n";
+    let toml = "[app]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"+ config.toml\"\n";
     let repo_cfg = RepoConfig::parse(toml).unwrap();
     let state_db = StateDb::open(&tmp.path().join("state.db")).unwrap();
     let lock = DotlerLock::new(tmp.path().join("dotler.lock"))
@@ -332,7 +332,7 @@ fn in_project_cwd_import_and_export_roundtrip_with_content_and_full_encryption()
     let pass = crate::crypto::SecretString::new("project-local-enc-pass".to_string());
     let (vcfg, vkey, _) = crate::crypto::vault::init_vault(&pass).unwrap();
     let toml = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[secrets]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"\"\"\n.env enc\nprivate/* enc=full\n\"\"\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[secrets]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"\"\"\n+e  .env\n+ee private/*\n\"\"\"\n",
         vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
     );
     fs::write(project_dir.join("dotler.toml"), &toml).unwrap();
@@ -361,7 +361,7 @@ fn in_project_cwd_import_and_export_roundtrip_with_content_and_full_encryption()
     assert_eq!(plans.len(), 2);
     let imp = engine.import_files(&plans, &lock, false).unwrap();
     assert_eq!(imp.processed, 2);
-    assert!(project_dir.join("secrets/.env.dotler.enc").is_file());
+    assert!(project_dir.join("secrets/.env.e.dotler").is_file());
     let expected_fenc = project_dir
         .join("secrets")
         .join(vkey.derive_full_enc_filename("private/api.key"));
@@ -402,7 +402,7 @@ fn import_and_export_skip_orphaned_excluded_files_including_encrypted() {
     let pass = crate::crypto::SecretString::new("orphan-guard-pass".to_string());
     let (vcfg, vkey, _) = crate::crypto::vault::init_vault(&pass).unwrap();
     let initial_toml = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[app]\nos-nux = \"~/.config/app\"\nos-mac = \"~/.config/app\"\nos-win = \"~/.config/app\"\nos-bsd = \"~/.config/app\"\nfiles = \"\"\"\nplain.conf\nsecret.env enc\n\"\"\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[app]\nos-nux = \"~/.config/app\"\nos-mac = \"~/.config/app\"\nos-win = \"~/.config/app\"\nos-bsd = \"~/.config/app\"\nfiles = \"\"\"\n+  plain.conf\n+e secret.env\n\"\"\"\n",
         vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
     );
     let initial_cfg = RepoConfig::parse(&initial_toml).unwrap();
@@ -435,7 +435,7 @@ fn import_and_export_skip_orphaned_excluded_files_including_encrypted() {
 
     // Exclude both files in dotler.toml (making them Orphaned) and modify OS locally.
     let excluded_toml = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[app]\nos-nux = \"~/.config/app\"\nos-mac = \"~/.config/app\"\nos-win = \"~/.config/app\"\nos-bsd = \"~/.config/app\"\nfiles = \"\"\"\n!plain.conf\n!secret.env\n\"\"\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[app]\nos-nux = \"~/.config/app\"\nos-mac = \"~/.config/app\"\nos-win = \"~/.config/app\"\nos-bsd = \"~/.config/app\"\nfiles = \"\"\"\n- plain.conf\n- secret.env\n\"\"\"\n",
         vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
     );
     let excluded_cfg = RepoConfig::parse(&excluded_toml).unwrap();

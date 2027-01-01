@@ -92,7 +92,7 @@ fn test_nested_vault_subgroups_full_encryption_delegation_and_subtree_filters() 
     }
 
     let manifest = format!(
-        "{}\n[vault]\nos-nux = \"./notes\"\nos-mac = \"./notes\"\nos-win = \"./notes\"\nos-bsd = \"./notes\"\nfiles = \"* enc=full\"\n\n[vault.problems]\nfiles = \"* enc=full\"\n\n[vault.sleep]\nfiles = \"* enc=full\"\n",
+        "{}\n[vault]\nos-nux = \"./notes\"\nos-mac = \"./notes\"\nos-win = \"./notes\"\nos-bsd = \"./notes\"\nfiles = \"+ee *\"\n\n[vault.problems]\nfiles = \"+ee *\"\n\n[vault.sleep]\nfiles = \"+ee *\"\n",
         format_vault_root_keys(&vcfg)
     );
     fs::write(workspace.join("dotler.toml"), &manifest).unwrap();
@@ -195,7 +195,7 @@ fn test_tidy_relocates_full_encrypted_archives_between_parent_and_subgroup_lossl
 
     // Step 1: Start with a single `[vault]` group
     let toml_single = format!(
-        "{}\n[vault]\nos-nux = \"./notes\"\nos-mac = \"./notes\"\nos-win = \"./notes\"\nos-bsd = \"./notes\"\nfiles = \"* enc=full\"\n",
+        "{}\n[vault]\nos-nux = \"./notes\"\nos-mac = \"./notes\"\nos-win = \"./notes\"\nos-bsd = \"./notes\"\nfiles = \"+ee *\"\n",
         format_vault_root_keys(&vcfg)
     );
     fs::write(workspace.join("dotler.toml"), &toml_single).unwrap();
@@ -224,7 +224,7 @@ fn test_tidy_relocates_full_encrypted_archives_between_parent_and_subgroup_lossl
     assert_eq!(count_fenc_files_nonrecursive(&workspace.join("vault")), 2);
 
     // Step 2: Add `[vault.career]` to split `career/` into `vault/career/`
-    let toml_split = format!("{toml_single}\n[vault.career]\nfiles = \"* enc=full\"\n");
+    let toml_split = format!("{toml_single}\n[vault.career]\nfiles = \"+ee *\"\n");
     fs::write(workspace.join("dotler.toml"), &toml_split).unwrap();
     let cfg2 = RepoConfig::parse(&toml_split).unwrap();
     let engine2 = SyncEngine::new(
@@ -344,10 +344,10 @@ os-win = "~/.config"
 os-bsd = "~/.config"
 
 [config.nvim]
-files = "init.lua"
+files = "+ init.lua"
 
 [config.waybar]
-files = "style.css"
+files = "+ style.css"
 "#;
     fs::write(wt.join("dotler.toml"), remote_toml).unwrap();
     fs::write(wt.join("config/nvim/init.lua"), b"-- remote nvim\n").unwrap();

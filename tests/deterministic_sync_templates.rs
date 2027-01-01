@@ -40,10 +40,10 @@ os-nux = "~/.config/nvim"
 os-win = "~/.config/nvim"
 os-mac = "~/.config/nvim"
 files = """
-init.lua
-lua
-!cache
-!logs/
++ init.lua
++ lua
+- cache
+- logs/
 """
 "#;
     let repo_cfg = RepoConfig::parse(toml).unwrap();
@@ -70,11 +70,11 @@ os-nux = "~/.config/nvim"
 os-win = "~/.config/nvim"
 os-mac = "~/.config/nvim"
 files = """
-init.lua
-lua
-!lua/plugins
-!cache
-!logs/
++ init.lua
++ lua
+- lua/plugins
+- cache
+- logs/
 """
 "#;
     let repo_cfg_after = RepoConfig::parse(toml_after).unwrap();
@@ -146,8 +146,8 @@ os-nux = "~"
 os-win = "~"
 os-mac = "~"
 files = """
-.gitconfig tpl
-.credentials enc tpl
++t  .gitconfig
++et .credentials
 """
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
@@ -176,7 +176,7 @@ files = """
         "[core]\nexcludesfile = {{ $HOME }}/.gitignore_global\n"
     );
 
-    let repo_creds_enc = sb.read_repo_file("shell/.credentials.dotler.enc").unwrap();
+    let repo_creds_enc = sb.read_repo_file("shell/.credentials.e.dotler").unwrap();
     let enc_file = EncryptedFile::from_bytes(&repo_creds_enc).unwrap();
     let dec_creds = vault_key.decrypt_file(&enc_file).unwrap();
     assert_eq!(
@@ -191,7 +191,7 @@ files = """
     assert_eq!(imp2.skipped, 2);
     assert_eq!(imp2.processed, 0);
     assert_eq!(
-        sb.read_repo_file("shell/.credentials.dotler.enc").unwrap(),
+        sb.read_repo_file("shell/.credentials.e.dotler").unwrap(),
         repo_creds_enc
     );
 
@@ -224,8 +224,8 @@ os-nux = "~"
 os-win = "~"
 os-mac = "~"
 files = """
-.gitconfig tpl
-.credentials tpl
++t .gitconfig
++t .credentials
 """
 "#;
     sb.write_dotler_toml(toml_plain_tpl);

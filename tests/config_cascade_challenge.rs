@@ -146,27 +146,27 @@ fn test_cascading_resolution_unmatched_environment_returns_none() {
 fn test_empirical_shared_base_directories_nested_and_distinct() {
     let manifest = r#"
 [group_home_zsh]
-files = ".zshrc"
+files = "+ .zshrc"
 os-nux = "~"
 
 [group_home_bash]
-files = ".bashrc"
+files = "+ .bashrc"
 os-nux = "~"
 
 [group_config_nvim]
-files = "init.lua"
+files = "+ init.lua"
 os-nux = "~/.config/nvim"
 
 [group_config_alacritty]
-files = "alacritty.toml"
+files = "+ alacritty.toml"
 os-nux = "~/.config/alacritty"
 
 [group_config_base]
-files = "tmux/tmux.conf"
+files = "+ tmux/tmux.conf"
 os-nux = "~/.config"
 
 [group_home_nested_direct]
-files = ".config/helix/config.toml"
+files = "+ .config/helix/config.toml"
 os-nux = "~"
 "#;
     let repo = RepoConfig::parse(manifest).expect("valid configuration syntax");
@@ -181,11 +181,11 @@ os-nux = "~"
 fn test_empirical_collision_different_bases_resolving_to_same_target() {
     let manifest = r#"
 [group_base_home]
-files = ".config/app/settings.toml"
+files = "+ .config/app/settings.toml"
 os-nux = "~"
 
 [group_base_config]
-files = "app/settings.toml"
+files = "+ app/settings.toml"
 os-nux = "~/.config"
 "#;
     let repo = RepoConfig::parse(manifest).expect("valid configuration syntax");
@@ -213,11 +213,11 @@ os-nux = "~/.config"
 fn test_empirical_collision_cross_base_wildcard_overlap() {
     let manifest = r#"
 [group_wildcard_parent]
-files = "nvim/*.lua"
+files = "+ nvim/*.lua"
 os-nux = "~/.config"
 
 [group_concrete_child]
-files = "init.lua"
+files = "+ init.lua"
 os-nux = "~/.config/nvim"
 "#;
     let repo = RepoConfig::parse(manifest).expect("valid configuration syntax");
@@ -241,7 +241,7 @@ files = ""
 os-nux = "~/.config/app"
 
 [group_file_owner]
-files = "config.toml"
+files = "+ config.toml"
 os-nux = "~/.config/app"
 "#;
     let repo = RepoConfig::parse(manifest).expect("valid configuration syntax");
@@ -253,11 +253,11 @@ os-nux = "~/.config/app"
 
     let wildcard_manifest = r#"
 [group_wildcard_owner]
-files = "*"
+files = "+ *"
 os-nux = "~/.config/app"
 
 [group_file_owner]
-files = "config.toml"
+files = "+ config.toml"
 os-nux = "~/.config/app"
 "#;
     let wildcard_repo = RepoConfig::parse(wildcard_manifest).expect("valid configuration syntax");
@@ -270,16 +270,16 @@ os-nux = "~/.config/app"
 #[test]
 fn test_empirical_path_traversal_and_malicious_patterns_with_prefixes() {
     let malicious_cases = [
-        ("!../../../../etc/shadow", 3),
-        ("$HOME/.bashrc enc", 3),
-        ("folder\\traversal", 3),
-        ("!/etc/shadow", 3),
-        (".config/dotler enc", 3),
-        (".config/dotler/state.db enc", 3),
-        ("!.git", 3),
-        ("../relative_escape", 3),
-        ("~/.secret enc", 3),
-        ("!%APPDATA%/secret", 3),
+        ("- ../../../../etc/shadow", 3),
+        ("+e $HOME/.bashrc", 3),
+        ("+ folder\\traversal", 3),
+        ("- /etc/shadow", 3),
+        ("+e .config/dotler", 3),
+        ("+e .config/dotler/state.db", 3),
+        ("- .git", 3),
+        ("+ ../relative_escape", 3),
+        ("+e ~/.secret", 3),
+        ("- %APPDATA%/secret", 3),
     ];
 
     for (malicious_rule, expected_exit) in malicious_cases {
@@ -311,27 +311,44 @@ os-nux = "~/.config/app"
 #[test]
 fn test_empirical_selection_rule_typos_and_malformed_tokens() {
     let typo_cases = [
-        ("!config.toml typo", "typo", 1, None),
+        ("- config.toml typo", "typo", 1, None),
+        ("-e file.txt", "-e", 1, Some("Exclusion prefix '-'")),
+        ("+eee file.txt", "+eee", 1, Some("Too many 'e'")),
+        ("+ete file.txt", "+ete", 1, Some("Separated 'e'")),
+        ("+tt file.txt", "+tt", 1, Some("Duplicate 't'")),
+        ("+x file.txt", "+x", 1, Some("Unsupported option")),
         (
-            "!file.txt enc",
+            "regular_file.txt enc",
             "enc",
             1,
-            Some("already specifies selection mode"),
+            Some("+e regular_file.txt"),
         ),
         (
-            "!file.txt encrypt",
-            "encrypt",
+            "regular_file.txt enc=cont",
+            "enc=cont",
             1,
-            Some("already specifies selection mode"),
+            Some("+e regular_file.txt"),
         ),
-        ("!secret.key encrpyt", "encrpyt", 1, Some("enc")),
-        ("regular_file.txt encrpyt", "encrpyt", 1, Some("enc")),
-        ("regular_file.txt encrypt", "encrypt", 1, Some("enc")),
-        ("regular_file.txt template", "template", 1, Some("tpl")),
-        ("regular_file.txt tmp", "tmp", 1, Some("tpl")),
-        ("regular_file.txt tmpl", "tmpl", 1, Some("tpl")),
         (
-            "regular_file.txt extra attribute tokens",
+            "regular_file.txt enc=full",
+            "enc=full",
+            1,
+            Some("+ee regular_file.txt"),
+        ),
+        (
+            "regular_file.txt tpl",
+            "tpl",
+            1,
+            Some("+t regular_file.txt"),
+        ),
+        (
+            "!regular_file.txt",
+            "!regular_file.txt",
+            1,
+            Some("- regular_file.txt"),
+        ),
+        (
+            "+ regular_file.txt extra attribute tokens",
             "extra attribute tokens",
             1,
             None,
@@ -360,10 +377,12 @@ fn test_empirical_selection_rule_typos_and_malformed_tokens() {
         }
     }
 
-    // Also verify empty pattern after '!' prefix fails
-    let err = parse_selection_rules("!").expect_err("empty prefix '!' must fail");
-    assert!(
-        matches!(err, ConfigError::InvalidSelectionAttribute { .. }),
-        "empty prefix '!' must produce InvalidSelectionAttribute, got: {err:?}"
-    );
+    // Also verify empty pattern after '+' or '-' prefix fails
+    for bare in ["+", "-", "+e", "+ee", "+t"] {
+        let err = parse_selection_rules(bare).expect_err("empty pattern after prefix must fail");
+        assert!(
+            matches!(err, ConfigError::InvalidSelectionAttribute { .. }),
+            "empty pattern '{bare}' must produce InvalidSelectionAttribute, got: {err:?}"
+        );
+    }
 }

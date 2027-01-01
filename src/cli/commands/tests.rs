@@ -78,7 +78,7 @@ fn test_dispatch_init_check_status_and_ai_json() {
     fs::create_dir_all(repo_dir.join("shell")).unwrap();
     fs::write(
         repo_dir.join("dotler.toml"),
-        "[shell]\nos-nux = \"~/.config/shell\"\nos-mac = \"~/.config/shell\"\nos-win = \"~/.config/shell\"\nfiles = \"*\"\n",
+        "[shell]\nos-nux = \"~/.config/shell\"\nos-mac = \"~/.config/shell\"\nos-win = \"~/.config/shell\"\nfiles = \"+ *\"\n",
     )
     .unwrap();
 
@@ -148,7 +148,7 @@ fn test_dispatch_import_export_tidy_dry_run_and_json_reports() {
     dispatch(&init_cli, false, &mut Vec::new(), &mut Vec::new()).unwrap();
     fs::write(
         repo_dir.join("dotler.toml"),
-        "[shell]\nos-nux = \"~/.config/shell\"\nos-mac = \"~/.config/shell\"\nos-win = \"~/.config/shell\"\nfiles = \"*\"\n",
+        "[shell]\nos-nux = \"~/.config/shell\"\nos-mac = \"~/.config/shell\"\nos-win = \"~/.config/shell\"\nfiles = \"+ *\"\n",
     )
     .unwrap();
 

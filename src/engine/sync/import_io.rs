@@ -8,7 +8,8 @@ use crate::config::state::write_file_safe;
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
     CONTENT_ENC_SUFFIX, EncryptedFile, FULL_ENC_SUFFIX, FullEncryptedFile,
-    LEGACY_CONTENT_ENC_SUFFIX, LEGACY_FULL_ENC_SUFFIX, VaultKey, is_legacy_dotler_archive_bytes,
+    LEGACY_CONTENT_ENC_SUFFIXES, LEGACY_FULL_ENC_SUFFIXES, VaultKey,
+    is_legacy_dotler_archive_bytes,
 };
 use crate::engine::EngineError;
 use crate::engine::check::FileActionPlan;
@@ -84,26 +85,30 @@ pub(super) fn all_repo_paths_for_plan(engine: &SyncEngine, plan: &FileActionPlan
         .vault
         .as_ref()
         .map(|v| v.vault_id.as_str());
-    let legacy_enc = g_repo_dir.join(format!("{}{LEGACY_CONTENT_ENC_SUFFIX}", plan.relative_path));
-    if legacy_enc != plan.repo_file_path
-        && legacy_enc.is_file()
-        && fs::read(&legacy_enc)
-            .map(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
-            .unwrap_or(false)
-    {
-        paths.push(legacy_enc);
+    for suffix in LEGACY_CONTENT_ENC_SUFFIXES {
+        let legacy_enc = g_repo_dir.join(format!("{}{suffix}", plan.relative_path));
+        if legacy_enc != plan.repo_file_path
+            && legacy_enc.is_file()
+            && fs::read(&legacy_enc)
+                .map(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
+                .unwrap_or(false)
+        {
+            paths.push(legacy_enc);
+        }
     }
     if let Some(key) = engine.vault_key {
         let fenc_name = key.derive_full_enc_filename(&plan.relative_path);
         paths.push(g_repo_dir.join(&fenc_name));
         if let Some(stem) = fenc_name.strip_suffix(FULL_ENC_SUFFIX) {
-            let legacy_fenc = g_repo_dir.join(format!("{stem}{LEGACY_FULL_ENC_SUFFIX}"));
-            if legacy_fenc.is_file()
-                && fs::read(&legacy_fenc)
-                    .map(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
-                    .unwrap_or(false)
-            {
-                paths.push(legacy_fenc);
+            for suffix in LEGACY_FULL_ENC_SUFFIXES {
+                let legacy_fenc = g_repo_dir.join(format!("{stem}{suffix}"));
+                if legacy_fenc.is_file()
+                    && fs::read(&legacy_fenc)
+                        .map(|b| is_legacy_dotler_archive_bytes(&b, expected_vid))
+                        .unwrap_or(false)
+                {
+                    paths.push(legacy_fenc);
+                }
             }
         }
     }

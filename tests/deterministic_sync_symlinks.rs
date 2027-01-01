@@ -27,19 +27,19 @@ fn test_tidy_single_and_multi_group_filters_isolate_orphans() {
 os-nux = "~/grp_a"
 os-mac = "~/grp_a"
 os-win = "~/grp_a"
-files = "*"
+files = "+ *"
 
 [grp_b]
 os-nux = "~/grp_b"
 os-mac = "~/grp_b"
 os-win = "~/grp_b"
-files = "*"
+files = "+ *"
 
 [grp_c]
 os-nux = "~/grp_c"
 os-mac = "~/grp_c"
 os-win = "~/grp_c"
-files = "*"
+files = "+ *"
 "#;
     let repo_cfg1 = RepoConfig::parse(initial_toml).unwrap();
 
@@ -61,19 +61,19 @@ files = "*"
 os-nux = "~/grp_a"
 os-mac = "~/grp_a"
 os-win = "~/grp_a"
-files = "keep_a.conf"
+files = "+ keep_a.conf"
 
 [grp_b]
 os-nux = "~/grp_b"
 os-mac = "~/grp_b"
 os-win = "~/grp_b"
-files = "!*"
+files = "- *"
 
 [grp_c]
 os-nux = "~/grp_c"
 os-mac = "~/grp_c"
 os-win = "~/grp_c"
-files = "!*"
+files = "- *"
 "#;
     let repo_cfg2 = RepoConfig::parse(updated_toml).unwrap();
     let engine2 = SyncEngine::new(
@@ -151,7 +151,7 @@ fn test_symlink_inside_repo_is_hard_blocked_exit_code_3() {
     let toml = r#"[shell]
 os-nux = "~"
 os-mac = "~"
-files = ".zshrc"
+files = "+ .zshrc"
 "#;
     fs::write(sb.repo_dir.join("dotler.toml"), toml).unwrap();
     let repo_cfg = RepoConfig::load(&sb.repo_dir.join("dotler.toml")).unwrap();
@@ -198,7 +198,7 @@ fn test_os_parent_dir_and_file_symlink_escaping_home_are_hard_blocked() {
     let toml1 = r#"[shell]
 os-nux = "~"
 os-mac = "~"
-files = ".zshrc"
+files = "+ .zshrc"
 "#;
     let repo_cfg1 = RepoConfig::parse(toml1).unwrap();
     let engine1 = sb.sync_engine(&repo_cfg1, None);
@@ -218,7 +218,7 @@ files = ".zshrc"
     let toml2 = r#"[evil]
 os-nux = "~/.config/evil_app"
 os-mac = "~/.config/evil_app"
-files = "passwd_mock"
+files = "+ passwd_mock"
 "#;
     let repo_cfg2 = RepoConfig::parse(toml2).unwrap();
     let engine2 = sb.sync_engine(&repo_cfg2, None);
@@ -251,7 +251,7 @@ fn test_os_broken_in_home_symlink_blocks_import_and_heals_on_export() {
     let toml = r#"[shell]
 os-nux = "~"
 os-mac = "~"
-files = ".zshrc"
+files = "+ .zshrc"
 "#;
     let repo_cfg = RepoConfig::parse(toml).unwrap();
     let engine = sb.sync_engine(&repo_cfg, None);
@@ -306,7 +306,7 @@ fn test_os_in_home_symlink_migration_import_dereferences_and_export_materializes
     let toml = r#"[shell]
 os-nux = "~"
 os-mac = "~"
-files = ".*rc"
+files = "+ .*rc"
 "#;
     let repo_cfg = RepoConfig::parse(toml).unwrap();
     let engine = sb.sync_engine(&repo_cfg, None);
@@ -392,7 +392,7 @@ fn test_windows_ntfs_junction_in_repo_and_escaping_home_are_hard_blocked() {
 
     let toml_repo = r#"[evil]
 os-win = "~/evil"
-files = "secret.txt"
+files = "+ secret.txt"
 "#;
     fs::write(sb.repo_dir.join("dotler.toml"), toml_repo).unwrap();
     let repo_cfg1 = RepoConfig::load(&sb.repo_dir.join("dotler.toml")).unwrap();
@@ -420,7 +420,7 @@ files = "secret.txt"
 
     let toml_os = r#"[evil]
 os-win = "~/.config/evil_app"
-files = "secret.txt"
+files = "+ secret.txt"
 "#;
     let repo_cfg2 = RepoConfig::parse(toml_os).unwrap();
     let engine2 = sb.sync_engine(&repo_cfg2, None);

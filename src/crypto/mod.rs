@@ -96,11 +96,11 @@ pub use vault::{
     ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_SALT_LEN, ARGON2_T_COST, BIP39_ENTROPY_BITS,
     CONTENT_ENC_SUFFIX, ENC_FILE_MIN_LEN, EncryptedFile, FENC_FILE_MIN_LEN, FULL_ENC_AAD_DOMAIN,
     FULL_ENC_PATH_KEY_INFO, FULL_ENC_SUFFIX, FULL_ENC_TOKEN_HEX_LEN, FullEncryptedFile,
-    LEGACY_CONTENT_ENC_SUFFIX, LEGACY_FULL_ENC_SUFFIX, POLY1305_TAG_LEN, RecoveryMnemonic,
+    LEGACY_CONTENT_ENC_SUFFIXES, LEGACY_FULL_ENC_SUFFIXES, POLY1305_TAG_LEN, RecoveryMnemonic,
     VAULT_ID_INFO, VAULT_KEY_LEN, VAULT_SLOT_LEN, VaultError, VaultKey, VaultSlot,
     XCHACHA_NONCE_LEN, change_password, init_vault, is_content_enc_name, is_full_enc_name,
     is_legacy_dotler_archive_bytes, parse_fenc_filename_stem, parse_legacy_fenc_filename_stem,
-    recover_vault, rotate_recovery_slot, strip_content_enc_suffix,
+    recover_vault, rotate_recovery_slot, strip_content_enc_suffix, strip_legacy_content_enc_suffix,
 };
 
 #[derive(Debug)]

@@ -18,13 +18,13 @@ fn run_check_detects_cross_group_collision_and_enc_mismatch() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = ".bashrc"
+files = "+ .bashrc"
 
 [g2]
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = ".bashrc"
+files = "+ .bashrc"
 "#;
     fs::write(repo_dir.join("dotler.toml"), collision_toml).unwrap();
 
@@ -56,15 +56,15 @@ files = ".bashrc"
     assert_eq!(err.error_code(), "CONFIG_ERROR");
 
     let mismatch_toml =
-        "[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \".bashrc\"\n";
+        "[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+ .bashrc\"\n";
     fs::write(repo_dir.join("dotler.toml"), mismatch_toml).unwrap();
-    fs::write(repo_dir.join("g1/.bashrc.dotler.enc"), b"cipher").unwrap();
+    fs::write(repo_dir.join("g1/.bashrc.e.dotler"), b"cipher").unwrap();
 
     let err2 = run_check(&ctx, None, &lock).unwrap_err();
     assert_eq!(err2.error_code(), "ENCRYPTION_MISMATCH");
     assert_eq!(err2.exit_code(), 1);
 
-    // Static .dotler.enc header vault_id mismatch check
+    // Static .e.dotler header vault_id mismatch check
     let pass_a = crate::crypto::SecretString::new("vault-a-pass-123".to_string());
     let pass_b = crate::crypto::SecretString::new("vault-b-pass-456".to_string());
     let (vcfg_a, _, _) = crate::crypto::vault::init_vault(&pass_a).unwrap();
@@ -74,27 +74,27 @@ files = ".bashrc"
         .unwrap()
         .to_bytes();
 
-    let _ = fs::remove_file(repo_dir.join("g1/.bashrc.dotler.enc"));
+    let _ = fs::remove_file(repo_dir.join("g1/.bashrc.e.dotler"));
     fs::write(
         repo_dir.join("dotler.toml"),
         format!(
-            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \".secret enc\"\n",
+            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e .secret\"\n",
             vcfg_a.vault_id, vcfg_a.password_slot, vcfg_a.recovery_slot
         ),
     )
     .unwrap();
-    fs::write(repo_dir.join("g1/.secret.dotler.enc"), enc_b).unwrap();
+    fs::write(repo_dir.join("g1/.secret.e.dotler"), enc_b).unwrap();
 
     let err3 = run_check(&ctx, None, &lock).unwrap_err();
     assert_eq!(err3.error_code(), "ENCRYPTION_MISMATCH");
     assert_eq!(err3.exit_code(), 1);
     assert!(err3.hint().contains("vault from file"));
 
-    // Empty vault_id in dotler.toml with enc rule must be rejected as MissingVaultConfig
+    // Empty vault_id in dotler.toml with +e rule must be rejected as MissingVaultConfig
     fs::write(
         repo_dir.join("dotler.toml"),
         format!(
-            "vault_id = \"\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \".secret enc\"\n",
+            "vault_id = \"\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[g1]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e .secret\"\n",
             vcfg_a.password_slot, vcfg_a.recovery_slot
         ),
     )
@@ -182,7 +182,7 @@ fn run_check_validates_in_project_cwd_repo_and_blocks_storage_overlap_and_home_c
     fs::write(
         project_dir.join("dotler.toml"),
         format!(
-            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[secrets]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \".env enc\"\n",
+            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[secrets]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"+e .env\"\n",
             vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
         ),
     )
@@ -205,7 +205,7 @@ fn run_check_validates_in_project_cwd_repo_and_blocks_storage_overlap_and_home_c
     // 2. Overlapping `[config]` storage directory with `os-nux = "./config"` -> HardBlockedPath.
     fs::write(
         project_dir.join("dotler.toml"),
-        "[config]\nos-nux = \"./config\"\nos-mac = \"./config\"\nos-win = \"./config\"\nos-bsd = \"./config\"\nfiles = \"app.env\"\n",
+        "[config]\nos-nux = \"./config\"\nos-mac = \"./config\"\nos-win = \"./config\"\nos-bsd = \"./config\"\nfiles = \"+ app.env\"\n",
     )
     .unwrap();
     let overlap_err = run_check(&ctx, None, &lock).unwrap_err();
@@ -214,7 +214,7 @@ fn run_check_validates_in_project_cwd_repo_and_blocks_storage_overlap_and_home_c
     // 3. Literal rule targeting `<repo>/<group>/...` with `os-nux = "."` -> HardBlockedPath.
     fs::write(
         project_dir.join("dotler.toml"),
-        "[config]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"config/secret.env\"\n",
+        "[config]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"+ config/secret.env\"\n",
     )
     .unwrap();
     let nested_overlap_err = run_check(&ctx, None, &lock).unwrap_err();
@@ -223,7 +223,7 @@ fn run_check_validates_in_project_cwd_repo_and_blocks_storage_overlap_and_home_c
     // 4. `~` + `.env` vs `.` + `.env` fails when `cwd == home_dir`, passes in `project_dir`.
     fs::write(
         project_dir.join("dotler.toml"),
-        "[home_grp]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \".env\"\n\n[proj_grp]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \".env\"\n",
+        "[home_grp]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"+ .env\"\n\n[proj_grp]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"+ .env\"\n",
     )
     .unwrap();
     assert!(run_check(&ctx, None, &lock).is_ok());
@@ -269,7 +269,7 @@ fn run_check_validates_content_enc_aead_and_template_utf8_when_unlocked() {
     fs::write(
         repo_dir.join("dotler.toml"),
         format!(
-            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~/.config/sec\"\nos-mac = \"~/.config/sec\"\nos-win = \"~/.config/sec\"\nos-bsd = \"~/.config/sec\"\nfiles = \"app.conf enc tpl\"\n",
+            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~/.config/sec\"\nos-mac = \"~/.config/sec\"\nos-win = \"~/.config/sec\"\nos-bsd = \"~/.config/sec\"\nfiles = \"+et app.conf\"\n",
             vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
         ),
     )
@@ -296,18 +296,14 @@ fn run_check_validates_content_enc_aead_and_template_utf8_when_unlocked() {
     );
     ctx.local_config = crate::core::resource::Resource::from_value(local_cfg);
 
-    // 1. Valid UTF-8 `enc tpl` passes `run_check`.
+    // 1. Valid UTF-8 `+et` passes `run_check`.
     let valid_enc = vkey.encrypt_file(b"path = {{ $HOME }}/data\n").unwrap();
-    fs::write(
-        repo_dir.join("sec/app.conf.dotler.enc"),
-        valid_enc.to_bytes(),
-    )
-    .unwrap();
+    fs::write(repo_dir.join("sec/app.conf.e.dotler"), valid_enc.to_bytes()).unwrap();
     assert!(run_check(&ctx, None, &lock).is_ok());
 
-    // 2. Binary/NUL `enc tpl` fails `run_check` with `InvalidTemplateContent`.
+    // 2. Binary/NUL `+et` fails `run_check` with `InvalidTemplateContent`.
     let bin_enc = vkey.encrypt_file(b"bad\0binary").unwrap();
-    fs::write(repo_dir.join("sec/app.conf.dotler.enc"), bin_enc.to_bytes()).unwrap();
+    fs::write(repo_dir.join("sec/app.conf.e.dotler"), bin_enc.to_bytes()).unwrap();
     let tpl_err = run_check(&ctx, None, &lock).unwrap_err();
     assert_eq!(tpl_err.error_code(), "CONFIG_ERROR");
 
@@ -315,7 +311,7 @@ fn run_check_validates_content_enc_aead_and_template_utf8_when_unlocked() {
     let mut tampered = valid_enc.to_bytes();
     let last = tampered.len() - 1;
     tampered[last] ^= 0xff;
-    fs::write(repo_dir.join("sec/app.conf.dotler.enc"), tampered).unwrap();
+    fs::write(repo_dir.join("sec/app.conf.e.dotler"), tampered).unwrap();
     let aead_err = run_check(&ctx, None, &lock).unwrap_err();
     assert_eq!(aead_err.error_code(), "ENCRYPTION_MISMATCH");
 

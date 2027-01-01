@@ -74,7 +74,7 @@ fn test_full_encryption_enc_full_import_export_tidy_check_and_literal_warning() 
 
     let base_manifest = fs::read_to_string(repo_dir.join("dotler.toml")).unwrap();
     let manifest_full = format!(
-        "{base_manifest}\n[ssh]\nos-nux = \"~/.ssh\"\nos-mac = \"~/.ssh\"\nos-win = \"~/.ssh\"\nos-bsd = \"~/.ssh\"\nfiles = \"\"\"\n* enc=full\n*.conf enc=full tpl\nid_ed25519 enc=cont\n*.pub\n!known_hosts*\n\"\"\"\n"
+        "{base_manifest}\n[ssh]\nos-nux = \"~/.ssh\"\nos-mac = \"~/.ssh\"\nos-win = \"~/.ssh\"\nos-bsd = \"~/.ssh\"\nfiles = \"\"\"\n+ee  *\n+eet *.conf\n+e   id_ed25519\n+    *.pub\n-    known_hosts*\n\"\"\"\n"
     );
     fs::write(repo_dir.join("dotler.toml"), &manifest_full).unwrap();
 
@@ -94,7 +94,7 @@ fn test_full_encryption_enc_full_import_export_tidy_check_and_literal_warning() 
     );
 
     let ssh_repo = repo_dir.join("ssh");
-    assert!(ssh_repo.join("id_ed25519.dotler.enc").is_file());
+    assert!(ssh_repo.join("id_ed25519.e.dotler").is_file());
     assert!(ssh_repo.join("id_ed25519.pub").is_file());
     assert!(
         !ssh_repo.join("clients").exists(),
@@ -104,7 +104,7 @@ fn test_full_encryption_enc_full_import_export_tidy_check_and_literal_warning() 
     let fenc_files: Vec<_> = fs::read_dir(&ssh_repo)
         .unwrap()
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().ends_with(".dotler.fenc"))
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".ee.dotler"))
         .collect();
     assert_eq!(fenc_files.len(), 2);
     for entry in &fenc_files {
@@ -149,9 +149,9 @@ fn test_full_encryption_enc_full_import_export_tidy_check_and_literal_warning() 
         conf_plain
     );
 
-    // Switch * enc=full -> * enc=cont: check must detect mismatch (even without passphrase!), tidy reconciles
+    // Switch `+ee *` -> `+e *`: check must detect mismatch (even without passphrase!), tidy reconciles
     let manifest_cont = format!(
-        "{base_manifest}\n[ssh]\nos-nux = \"~/.ssh\"\nos-mac = \"~/.ssh\"\nos-win = \"~/.ssh\"\nos-bsd = \"~/.ssh\"\nfiles = \"\"\"\n* enc=cont\n*.conf enc=cont tpl\n*.pub\n!known_hosts*\n\"\"\"\n"
+        "{base_manifest}\n[ssh]\nos-nux = \"~/.ssh\"\nos-mac = \"~/.ssh\"\nos-win = \"~/.ssh\"\nos-bsd = \"~/.ssh\"\nfiles = \"\"\"\n+e  *\n+et *.conf\n+   *.pub\n-   known_hosts*\n\"\"\"\n"
     );
     fs::write(repo_dir.join("dotler.toml"), &manifest_cont).unwrap();
 
@@ -172,33 +172,33 @@ fn test_full_encryption_enc_full_import_export_tidy_check_and_literal_warning() 
     assert_eq!(tidy_to_cont.status.code(), Some(0));
     assert!(
         ssh_repo
-            .join("clients/acme-corp/secret_key.dotler.enc")
+            .join("clients/acme-corp/secret_key.e.dotler")
             .is_file()
     );
     assert!(
         ssh_repo
-            .join("clients/acme-corp/client.conf.dotler.enc")
+            .join("clients/acme-corp/client.conf.e.dotler")
             .is_file()
     );
     assert_eq!(
         fs::read_dir(&ssh_repo)
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".dotler.fenc"))
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".ee.dotler"))
             .count(),
         0
     );
 
-    // Switch back to * enc=full: tidy converts .dotler.enc -> .dotler.fenc and prunes empty clients/acme-corp/ subdir
+    // Switch back to `+ee *`: tidy converts `.e.dotler` -> `.ee.dotler` and prunes empty clients/acme-corp/ subdir
     fs::write(repo_dir.join("dotler.toml"), &manifest_full).unwrap();
     let tidy_to_full = run_cli(&["tidy", "-y", "--json"], None);
     assert_eq!(tidy_to_full.status.code(), Some(0));
     assert!(!ssh_repo.join("clients").exists());
     assert_eq!(run_cli(&["check", "--json"], None).status.code(), Some(0));
 
-    // Literal path with enc=full is allowed (exit 0) and emits warning/hint
+    // Literal path with `+ee` is allowed (exit 0) and emits warning/hint
     let manifest_literal = format!(
-        "{base_manifest}\n[ssh]\nos-nux = \"~/.ssh\"\nos-mac = \"~/.ssh\"\nos-win = \"~/.ssh\"\nos-bsd = \"~/.ssh\"\nfiles = \"\"\"\nclients/acme-corp/secret_key enc=full\nclients/acme-corp/client.conf enc=full tpl\nid_ed25519 enc=cont\n*.pub\n!known_hosts*\n\"\"\"\n"
+        "{base_manifest}\n[ssh]\nos-nux = \"~/.ssh\"\nos-mac = \"~/.ssh\"\nos-win = \"~/.ssh\"\nos-bsd = \"~/.ssh\"\nfiles = \"\"\"\n+ee  clients/acme-corp/secret_key\n+eet clients/acme-corp/client.conf\n+e   id_ed25519\n+    *.pub\n-    known_hosts*\n\"\"\"\n"
     );
     fs::write(repo_dir.join("dotler.toml"), &manifest_literal).unwrap();
     let chk_warn_json = run_cli(&["check", "--json"], None);
@@ -305,7 +305,7 @@ fn test_full_encryption_rekeying_on_vault_from_and_remote_git_install() {
 
     let mut toml_a = fs::read_to_string(repo_a.join("dotler.toml")).unwrap();
     toml_a.push_str(
-        "\n[app]\nos-nux = \"~/.config/secret_app\"\nos-mac = \"~/.config/secret_app\"\nos-win = \"~/.config/secret_app\"\nos-bsd = \"~/.config/secret_app\"\nfiles = \"* enc=full tpl\"\n",
+        "\n[app]\nos-nux = \"~/.config/secret_app\"\nos-mac = \"~/.config/secret_app\"\nos-win = \"~/.config/secret_app\"\nos-bsd = \"~/.config/secret_app\"\nfiles = \"+eet *\"\n",
     );
     fs::write(repo_a.join("dotler.toml"), toml_a).unwrap();
 

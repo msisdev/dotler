@@ -33,19 +33,19 @@ fn test_e2e_tidy_default_keep_and_multi_group_filter() {
 os-nux = "~/.config/app_a"
 os-mac = "~/.config/app_a"
 os-win = "~/.config/app_a"
-files = "*"
+files = "+ *"
 
 [grp_b]
 os-nux = "~/.config/app_b"
 os-mac = "~/.config/app_b"
 os-win = "~/.config/app_b"
-files = "*"
+files = "+ *"
 
 [grp_c]
 os-nux = "~/.config/app_c"
 os-mac = "~/.config/app_c"
 os-win = "~/.config/app_c"
-files = "*"
+files = "+ *"
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_v1).unwrap();
 
@@ -57,19 +57,19 @@ files = "*"
 os-nux = "~/.config/app_a"
 os-mac = "~/.config/app_a"
 os-win = "~/.config/app_a"
-files = "!*"
+files = "- *"
 
 [grp_b]
 os-nux = "~/.config/app_b"
 os-mac = "~/.config/app_b"
 os-win = "~/.config/app_b"
-files = "!*"
+files = "- *"
 
 [grp_c]
 os-nux = "~/.config/app_c"
 os-mac = "~/.config/app_c"
 os-win = "~/.config/app_c"
-files = "!*"
+files = "- *"
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_v2).unwrap();
 
@@ -123,13 +123,13 @@ fn test_e2e_ancestor_dotler_toml_detection_and_vault_init_with_encrypt_rule() {
     let init_out = sandbox.cmd().args(["init", "--json"]).output().unwrap();
     assert_eq!(init_out.status.code(), Some(0));
 
-    // 2. Write dotler.toml with `enc` BEFORE `dotler vault init`
+    // 2. Write dotler.toml with `+e` BEFORE `dotler vault init`
     let toml_with_enc = r#"[shell]
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
 files = """
-secret.txt enc
++e secret.txt
 """
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_with_enc).unwrap();
@@ -190,7 +190,7 @@ secret.txt enc
         sandbox
             .repo_dir
             .join("shell")
-            .join("secret.txt.dotler.enc")
+            .join("secret.txt.e.dotler")
             .is_file()
     );
 }
@@ -412,7 +412,7 @@ fn test_e2e_vault_hint_and_use_keyring_optout() {
 
     let mut primary_toml = fs::read_to_string(sandbox.repo_dir.join("dotler.toml")).unwrap();
     primary_toml.push_str(
-        "\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"secret.env enc\"\n",
+        "\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e secret.env\"\n",
     );
     fs::write(sandbox.repo_dir.join("dotler.toml"), primary_toml).unwrap();
     fs::write(sandbox.home_dir.join("secret.env"), b"KEY=optout\n").unwrap();

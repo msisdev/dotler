@@ -35,14 +35,14 @@ fn test_rotate_commands_respect_use_keyring_false_and_fail_fast_on_wrong_old_pas
     let pass_v1 = SecretString::new("kr-off-pass-111".to_string());
     let (vcfg, vkey, _) = init_vault(&pass_v1).unwrap();
     write_file_safe(
-        &repo.join("sec/item.dotler.enc"),
+        &repo.join("sec/item.e.dotler"),
         &vkey.encrypt_file(b"secret-body").unwrap().to_bytes(),
     )
     .unwrap();
     write_file_safe(
         &repo.join("dotler.toml"),
         format!(
-            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"* enc\"\n",
+            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e *\"\n",
             vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
         )
         .as_bytes(),

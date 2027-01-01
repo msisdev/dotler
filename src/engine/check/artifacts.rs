@@ -9,8 +9,9 @@ use crate::config::repo::{
 };
 use crate::crypto::ExposeSecret;
 use crate::crypto::vault::{
-    EncryptedFile, FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIX, LEGACY_FULL_ENC_SUFFIX,
-    is_content_enc_name, is_legacy_dotler_archive_bytes, parse_fenc_filename_stem,
+    EncryptedFile, FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIXES, LEGACY_FULL_ENC_SUFFIXES,
+    is_content_enc_name, is_full_enc_name, is_legacy_dotler_archive_bytes,
+    parse_fenc_filename_stem,
 };
 use crate::engine::EngineError;
 
@@ -32,7 +33,7 @@ pub(super) fn verify_full_enc_artifact(
         return Err(EngineError::EncryptionMismatch {
             path: entry_path.to_path_buf(),
             reason: format!(
-                "Repository file '{rel_str}' is not a valid flattened '<32-hex>.dotler.fenc' archive. Run 'dotler tidy' or 'dotler import --force'."
+                "Repository file '{rel_str}' is not a valid flattened '<32-hex>.ee.dotler' archive. Run 'dotler tidy' or 'dotler import --force'."
             ),
         });
     }
@@ -40,7 +41,7 @@ pub(super) fn verify_full_enc_artifact(
         return Err(EngineError::EncryptionMismatch {
             path: entry_path.to_path_buf(),
             reason: format!(
-                "Repository file '{rel_str}' uses full encryption (.dotler.fenc), but no active 'enc=full' rule exists in dotler.toml. Run 'dotler tidy' to reconcile format."
+                "Repository file '{rel_str}' uses full encryption (.ee.dotler), but no active '+ee' rule exists in dotler.toml. Run 'dotler tidy' to reconcile format."
             ),
         });
     }
@@ -49,7 +50,7 @@ pub(super) fn verify_full_enc_artifact(
         FullEncryptedFile::from_bytes(&bytes).map_err(|_| EngineError::EncryptionMismatch {
             path: entry_path.to_path_buf(),
             reason: format!(
-                "Repository file '{rel_str}' is not a valid .dotler.fenc archive. Run 'dotler import --force' to re-encrypt."
+                "Repository file '{rel_str}' is not a valid .ee.dotler archive. Run 'dotler import --force' to re-encrypt."
             ),
         })?;
     require_matching_vault_id(entry_path, rel_str, &fenc_file.vault_id, ctx.expected_vid)?;
@@ -92,7 +93,7 @@ fn verify_decrypted_full_enc(
             return Err(EngineError::EncryptionMismatch {
                 path: entry_path.to_path_buf(),
                 reason: format!(
-                    "Repository file '{dec_rel}' format (.dotler.fenc) conflicts with selection rule in dotler.toml. Run 'dotler tidy' to reconcile format."
+                    "Repository file '{dec_rel}' format (.ee.dotler) conflicts with selection rule in dotler.toml. Run 'dotler tidy' to reconcile format."
                 ),
             });
         }
@@ -124,7 +125,7 @@ pub(super) fn verify_content_enc_artifact(
                 EncryptedFile::from_bytes(&bytes).map_err(|_| EngineError::EncryptionMismatch {
                     path: entry_path.to_path_buf(),
                     reason: format!(
-                        "Repository file '{rel_str}' is not a valid .dotler.enc archive. Run 'dotler import --force' to re-encrypt."
+                        "Repository file '{rel_str}' is not a valid .e.dotler archive. Run 'dotler import --force' to re-encrypt."
                     ),
                 })?;
             require_matching_vault_id(entry_path, rel_str, &enc_file.vault_id, ctx.expected_vid)?;
@@ -153,15 +154,20 @@ pub(super) fn verify_plain_or_legacy_artifact(
     rules: &[SelectionRule],
 ) -> Result<(), EngineError> {
     if !is_content_enc_name(rel_str)
-        && (rel_str.ends_with(LEGACY_CONTENT_ENC_SUFFIX)
-            || rel_str.ends_with(LEGACY_FULL_ENC_SUFFIX))
+        && !is_full_enc_name(rel_str)
+        && (LEGACY_CONTENT_ENC_SUFFIXES
+            .iter()
+            .any(|s| rel_str.ends_with(s))
+            || LEGACY_FULL_ENC_SUFFIXES
+                .iter()
+                .any(|s| rel_str.ends_with(s)))
     {
         let bytes = fs::read(entry_path)?;
         if is_legacy_dotler_archive_bytes(&bytes, ctx.expected_vid) {
             return Err(EngineError::EncryptionMismatch {
                 path: entry_path.to_path_buf(),
                 reason: format!(
-                    "Repository file '{rel_str}' uses a legacy encrypted suffix (.enc/.fenc). Run 'dotler tidy' to migrate to .dotler.enc/.dotler.fenc."
+                    "Repository file '{rel_str}' uses a legacy encrypted suffix (.dotler.enc/.dotler.fenc/.enc/.fenc). Run 'dotler tidy' to migrate to .e.dotler/.ee.dotler."
                 ),
             });
         }

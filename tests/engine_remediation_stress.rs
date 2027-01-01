@@ -79,7 +79,7 @@ fn test_adversarial_path_override_security_checks() {
     let remote_toml = r#"
 [app]
 os-nux = "~"
-files = "tool.conf"
+files = "+ tool.conf"
 "#;
     let repo = TestGitRepo::new(remote_toml, &[("app/tool.conf", b"content\n")]);
     let url = parse_url(&repo.clone_url).unwrap();
@@ -148,7 +148,7 @@ fn test_adversarial_fresh_file_repeated_install_uninstall_stress() {
     let remote_toml = r#"
 [tool]
 os-nux = "~"
-files = "fresh_tool.conf"
+files = "+ fresh_tool.conf"
 "#;
     let repo = TestGitRepo::new(
         remote_toml,
@@ -217,7 +217,7 @@ fn test_adversarial_preexisting_file_repeated_install_uninstall_stress() {
     let remote_toml = r#"
 [tool]
 os-nux = "~"
-files = "user_tool.conf"
+files = "+ user_tool.conf"
 "#;
     let repo = TestGitRepo::new(remote_toml, &[("tool/user_tool.conf", remote_content)]);
     let url = parse_url(&repo.clone_url).unwrap();
@@ -301,8 +301,8 @@ fn test_adversarial_mixed_fresh_and_preexisting_stress() {
 [mixed]
 os-nux = "~"
 files = """
-existing.conf
-fresh.conf
++ existing.conf
++ fresh.conf
 """
 "#;
     let repo = TestGitRepo::new(
@@ -380,7 +380,7 @@ fn test_import_files_hash_match_skip_commits_sqlite_upsert_plain() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "test.conf"
+files = "+ test.conf"
 "#;
     let repo_config = RepoConfig::parse(dotler_toml).unwrap();
 
@@ -451,7 +451,7 @@ recovery_slot = "{}"
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "secret.env enc"
+files = "+e secret.env"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );

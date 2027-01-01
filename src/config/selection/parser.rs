@@ -4,6 +4,8 @@ use crate::config::path_security::validate_rule_pattern;
 use super::glob::GlobPattern;
 use super::{SelectionMode, SelectionRule};
 
+const PREFIX_SYNTAX_GUIDE: &str = "Use '<mode> <pattern>' prefix syntax: '+' (plain), '+t' (template), '+e' (content-encrypted), '+ee' (full-encrypted), '+et'/'+te' or '+eet'/'+tee' (encrypted + template), or '-' (exclude).";
+
 fn validate_glob_syntax(pattern: &str, line_no: usize) -> Result<(), ConfigError> {
     let trimmed = pattern.trim_start_matches("./").trim_end_matches('/');
     let raw_ok = GlobPattern::new(pattern).is_ok();
@@ -18,12 +20,6 @@ fn validate_glob_syntax(pattern: &str, line_no: usize) -> Result<(), ConfigError
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ParsedEncKind {
-    Content,
-    Full,
-}
-
 fn invalid_attr(
     attribute: impl Into<String>,
     line_no: usize,
@@ -36,170 +32,271 @@ fn invalid_attr(
     }
 }
 
-fn assign_enc_kind(
-    enc_kind: &mut Option<ParsedEncKind>,
-    kind: ParsedEncKind,
-    attrs: &[&str],
-    line_no: usize,
-) -> Result<(), ConfigError> {
-    if enc_kind.is_some() {
-        return Err(invalid_attr(
-            attrs.join(" "),
-            line_no,
-            "Duplicate encryption attribute on the same rule. Use a single 'enc' ('enc=cont') or 'enc=full'.",
-        ));
-    }
-    *enc_kind = Some(kind);
-    Ok(())
+fn is_legacy_attr(tok: &str) -> bool {
+    matches!(
+        tok,
+        "enc"
+            | "enc=cont"
+            | "enc=full"
+            | "tpl"
+            | "encrypt"
+            | "fenc"
+            | "encn"
+            | "encp"
+            | "template"
+            | "tmp"
+            | "tmpl"
+    ) || tok.starts_with("enc=")
 }
 
-fn parse_exclude_rule(
-    trimmed: &str,
-    stripped: &str,
-    line_no: usize,
-) -> Result<SelectionRule, ConfigError> {
-    let tokens: Vec<&str> = stripped.split_whitespace().collect();
-    match tokens.len() {
-        0 => Err(invalid_attr(
-            trimmed,
-            line_no,
-            "Pattern cannot be empty after prefix '!'.",
-        )),
-        1 => {
-            let pattern = tokens[0].to_string();
-            validate_rule_pattern(&pattern)?;
-            validate_glob_syntax(&pattern, line_no)?;
-            Ok(SelectionRule::new(pattern, SelectionMode::Exclude, line_no))
-        }
-        _ => {
-            let trailing = tokens[1..].join(" ");
-            let hint = if matches!(
-                tokens[1],
-                "enc"
-                    | "enc=cont"
-                    | "enc=full"
-                    | "tmpl"
-                    | "encrypt"
-                    | "fenc"
-                    | "encn"
-                    | "template"
-                    | "tmp"
-                    | "tpl"
-            ) || tokens[1].starts_with("enc=")
-            {
-                "Exclusion prefix '!' already specifies selection mode; trailing attribute is redundant."
-            } else if tokens[1] == "encrpyt" || tokens[1].contains("encr") {
-                "Supported selection attributes are 'enc' ('enc=cont'), 'enc=full', and 'tpl'. Check for typos."
-            } else {
-                "Expected single pattern after prefix '!' with no trailing attributes."
-            };
-            Err(invalid_attr(trailing, line_no, hint))
-        }
-    }
-}
-
-fn parse_selection_attributes(
-    attrs: &[&str],
-    line_no: usize,
-) -> Result<SelectionMode, ConfigError> {
-    let mut enc_kind: Option<ParsedEncKind> = None;
+fn suggest_legacy_prefix(attrs: &[&str]) -> &'static str {
+    let mut enc_level: u8 = 0;
     let mut has_tpl = false;
-
     for &attr in attrs {
         match attr {
-            "enc" | "enc=cont" => {
-                assign_enc_kind(&mut enc_kind, ParsedEncKind::Content, attrs, line_no)?;
-            }
-            "enc=full" => {
-                assign_enc_kind(&mut enc_kind, ParsedEncKind::Full, attrs, line_no)?;
-            }
-            "tpl" => {
-                if has_tpl {
-                    return Err(invalid_attr(
-                        attrs.join(" "),
-                        line_no,
-                        "Duplicate 'tpl' attribute on the same rule.",
-                    ));
-                }
-                has_tpl = true;
-            }
-            "encrypt" => {
-                return Err(invalid_attr(
-                    attr,
-                    line_no,
-                    "Use 'enc' ('enc=cont') or 'enc=full' instead of 'encrypt'. Supported selection attributes are 'enc', 'enc=cont', 'enc=full', and 'tpl'.",
-                ));
-            }
-            "fenc" | "encn" | "encp" => {
-                return Err(invalid_attr(
-                    attr,
-                    line_no,
-                    format!(
-                        "Use 'enc=full' instead of '{attr}' to encrypt both file path and content. Supported selection attributes are 'enc', 'enc=cont', 'enc=full', and 'tpl'."
-                    ),
-                ));
-            }
-            _ if attr.starts_with("enc=") => {
-                return Err(invalid_attr(
-                    attr,
-                    line_no,
-                    "Unsupported 'enc=' mode. Use 'enc' ('enc=cont') for content-only encryption or 'enc=full' to encrypt both file path and content, optionally combined with 'tpl'.",
-                ));
-            }
-            "template" | "tmp" | "tmpl" => {
-                return Err(invalid_attr(
-                    attr,
-                    line_no,
-                    format!(
-                        "Use 'tpl' instead of '{attr}'. Supported selection attributes are 'enc', 'enc=cont', 'enc=full', and 'tpl'."
-                    ),
-                ));
-            }
-            _ => {
-                return Err(invalid_attr(
-                    attr,
-                    line_no,
-                    "Supported selection attributes are 'enc' ('enc=cont'), 'enc=full', and 'tpl'. Check for typos.",
-                ));
-            }
+            "enc=full" | "fenc" | "encn" | "encp" => enc_level = 2,
+            "enc" | "enc=cont" | "encrypt" => enc_level = enc_level.max(1),
+            "tpl" | "template" | "tmp" | "tmpl" => has_tpl = true,
+            _ if attr.starts_with("enc=") => enc_level = enc_level.max(1),
+            _ => {}
         }
     }
+    match (enc_level, has_tpl) {
+        (0, false) => "+",
+        (0, true) => "+t",
+        (1, false) => "+e",
+        (1, true) => "+et",
+        (2, false) => "+ee",
+        _ => "+eet",
+    }
+}
 
-    Ok(match (enc_kind, has_tpl) {
-        (Some(ParsedEncKind::Content), false) => SelectionMode::EncryptedInclude,
-        (Some(ParsedEncKind::Full), false) => SelectionMode::FullEncryptedInclude,
-        (None, true) => SelectionMode::TemplateInclude,
-        (Some(ParsedEncKind::Content), true) => SelectionMode::EncryptedTemplateInclude,
-        (Some(ParsedEncKind::Full), true) => SelectionMode::FullEncryptedTemplateInclude,
-        (None, false) => SelectionMode::PlaintextInclude,
+fn parse_mode_prefix(prefix: &str, line_no: usize) -> Result<SelectionMode, ConfigError> {
+    if prefix == "-" {
+        return Ok(SelectionMode::Exclude);
+    }
+    if prefix.starts_with('-') {
+        return Err(invalid_attr(
+            prefix,
+            line_no,
+            format!(
+                "Exclusion prefix '-' does not accept options ('{prefix}'). Use '- <pattern>' with no modifiers."
+            ),
+        ));
+    }
+
+    let Some(opts) = prefix.strip_prefix('+') else {
+        return Err(invalid_attr(
+            prefix,
+            line_no,
+            format!("Invalid mode prefix '{prefix}'. {PREFIX_SYNTAX_GUIDE}"),
+        ));
+    };
+
+    if let Some(bad) = opts.chars().find(|&c| c != 'e' && c != 't') {
+        return Err(invalid_attr(
+            prefix,
+            line_no,
+            format!(
+                "Unsupported option character '{bad}' in mode prefix '{prefix}'. Valid modifiers after '+' are 'e', 'ee', and 't'. {PREFIX_SYNTAX_GUIDE}"
+            ),
+        ));
+    }
+
+    let e_count = opts.chars().filter(|&c| c == 'e').count();
+    let t_count = opts.chars().filter(|&c| c == 't').count();
+
+    if e_count >= 3 {
+        return Err(invalid_attr(
+            prefix,
+            line_no,
+            format!(
+                "Too many 'e' modifiers in mode prefix '{prefix}' (maximum is 'ee' for full encryption). Use '+e' for content encryption or '+ee' for full encryption."
+            ),
+        ));
+    }
+    if t_count > 1 {
+        return Err(invalid_attr(
+            prefix,
+            line_no,
+            format!(
+                "Duplicate 't' modifier in mode prefix '{prefix}'. Use at most one 't' modifier (e.g. '+t', '+et', '+eet')."
+            ),
+        ));
+    }
+    if e_count == 2 && !opts.contains("ee") {
+        return Err(invalid_attr(
+            prefix,
+            line_no,
+            format!(
+                "Separated 'e' modifiers in mode prefix '{prefix}' are not allowed. Keep 'ee' adjacent: use '+eet' or '+tee'."
+            ),
+        ));
+    }
+
+    Ok(match (e_count, t_count) {
+        (0, 0) => SelectionMode::PlaintextInclude,
+        (0, 1) => SelectionMode::TemplateInclude,
+        (1, 0) => SelectionMode::EncryptedInclude,
+        (1, 1) => SelectionMode::EncryptedTemplateInclude,
+        (2, 0) => SelectionMode::FullEncryptedInclude,
+        (2, 1) => SelectionMode::FullEncryptedTemplateInclude,
+        _ => unreachable!(),
     })
 }
 
-fn parse_include_rule(trimmed: &str, line_no: usize) -> Result<SelectionRule, ConfigError> {
-    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-    match tokens.len() {
-        1 => {
-            let pattern = tokens[0].to_string();
-            validate_rule_pattern(&pattern)?;
-            validate_glob_syntax(&pattern, line_no)?;
-            Ok(SelectionRule::new(
-                pattern,
-                SelectionMode::PlaintextInclude,
+fn parse_single_token_error(trimmed: &str, line_no: usize) -> ConfigError {
+    if trimmed == "+" || trimmed == "-" {
+        return invalid_attr(
+            trimmed,
+            line_no,
+            format!(
+                "Pattern cannot be empty after prefix '{trimmed}'. Expected '{trimmed} <pattern>'."
+            ),
+        );
+    }
+    if let Some(rest) = trimmed.strip_prefix('-') {
+        if rest.chars().all(|c| c.is_ascii_alphabetic()) {
+            return invalid_attr(
+                trimmed,
                 line_no,
+                format!(
+                    "Exclusion prefix '-' does not accept options ('{trimmed}') and requires a pattern. Use '- <pattern>'."
+                ),
+            );
+        }
+        return invalid_attr(
+            trimmed,
+            line_no,
+            format!(
+                "Expected whitespace between exclusion prefix '-' and pattern (e.g. '- {rest}'). {PREFIX_SYNTAX_GUIDE}"
+            ),
+        );
+    }
+    if let Some(rest) = trimmed.strip_prefix('+') {
+        if parse_mode_prefix(trimmed, line_no).is_ok() {
+            return invalid_attr(
+                trimmed,
+                line_no,
+                format!(
+                    "Pattern cannot be empty after mode prefix '{trimmed}'. Expected '{trimmed} <pattern>'."
+                ),
+            );
+        }
+        if rest.contains(['.', '/', '*', '?', '[']) {
+            return invalid_attr(
+                trimmed,
+                line_no,
+                format!(
+                    "Expected whitespace between mode prefix and pattern (e.g. '+ {rest}'). {PREFIX_SYNTAX_GUIDE}"
+                ),
+            );
+        }
+        return parse_mode_prefix(trimmed, line_no).unwrap_err();
+    }
+    invalid_attr(
+        trimmed,
+        line_no,
+        format!(
+            "Missing mode prefix on rule '{trimmed}'. Use '+ {trimmed}' for plaintext include. {PREFIX_SYNTAX_GUIDE}"
+        ),
+    )
+}
+
+fn parse_rule_line(trimmed: &str, line_no: usize) -> Result<SelectionRule, ConfigError> {
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+
+    if trimmed.starts_with('!') {
+        let pat = trimmed
+            .trim_start_matches('!')
+            .split_whitespace()
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("<pattern>");
+        return Err(invalid_attr(
+            trimmed,
+            line_no,
+            format!(
+                "Legacy exclusion syntax '!' is no longer supported. Use '- {pat}' instead. {PREFIX_SYNTAX_GUIDE}"
+            ),
+        ));
+    }
+
+    match tokens.as_slice() {
+        [single] => Err(parse_single_token_error(single, line_no)),
+        [first, second] => {
+            if first.starts_with('+') || first.starts_with('-') {
+                let mode = parse_mode_prefix(first, line_no)?;
+                validate_rule_pattern(second)?;
+                validate_glob_syntax(second, line_no)?;
+                Ok(SelectionRule::new((*second).to_string(), mode, line_no))
+            } else if is_legacy_attr(second) {
+                let suggested = suggest_legacy_prefix(&[second]);
+                Err(invalid_attr(
+                    *second,
+                    line_no,
+                    format!(
+                        "Legacy trailing attribute '{second}' is no longer supported. Use '{suggested} {first}' instead. {PREFIX_SYNTAX_GUIDE}"
+                    ),
+                ))
+            } else {
+                Err(invalid_attr(
+                    *first,
+                    line_no,
+                    format!("Invalid mode prefix '{first}'. {PREFIX_SYNTAX_GUIDE}"),
+                ))
+            }
+        }
+        [first, second, rest @ ..] => {
+            if first.starts_with('+') || first.starts_with('-') {
+                parse_mode_prefix(first, line_no)?;
+                let trailing = rest.join(" ");
+                if *first == "-" {
+                    return Err(invalid_attr(
+                        trailing,
+                        line_no,
+                        format!(
+                            "Exclusion rule '- <pattern>' does not accept trailing attributes. Use '- {second}'."
+                        ),
+                    ));
+                }
+                if rest.iter().any(|t| is_legacy_attr(t)) {
+                    let suggested = suggest_legacy_prefix(rest);
+                    return Err(invalid_attr(
+                        trailing,
+                        line_no,
+                        format!(
+                            "Legacy trailing attributes are no longer supported. Move options to the prefix: '{suggested} {second}'. {PREFIX_SYNTAX_GUIDE}"
+                        ),
+                    ));
+                }
+                return Err(invalid_attr(
+                    trailing,
+                    line_no,
+                    format!(
+                        "Expected 2-column format '<mode> <pattern>' with no extra tokens. {PREFIX_SYNTAX_GUIDE}"
+                    ),
+                ));
+            }
+            let all_trailing = &tokens[1..];
+            if all_trailing.iter().any(|t| is_legacy_attr(t)) {
+                let suggested = suggest_legacy_prefix(all_trailing);
+                let trailing = all_trailing.join(" ");
+                return Err(invalid_attr(
+                    trailing,
+                    line_no,
+                    format!(
+                        "Legacy trailing attributes are no longer supported. Use '{suggested} {first}' instead. {PREFIX_SYNTAX_GUIDE}"
+                    ),
+                ));
+            }
+            Err(invalid_attr(
+                trimmed,
+                line_no,
+                format!("Expected 2-column format '<mode> <pattern>'. {PREFIX_SYNTAX_GUIDE}"),
             ))
         }
-        2 | 3 => {
-            let pattern = tokens[0].to_string();
-            validate_rule_pattern(&pattern)?;
-            validate_glob_syntax(&pattern, line_no)?;
-            let mode = parse_selection_attributes(&tokens[1..], line_no)?;
-            Ok(SelectionRule::new(pattern, mode, line_no))
-        }
-        _ => Err(invalid_attr(
-            tokens[1..].join(" "),
-            line_no,
-            "Expected format: '<pattern>', '<pattern> enc' ('enc=cont'), '<pattern> enc=full', '<pattern> tpl', '<pattern> enc tpl', '<pattern> enc=full tpl', or '!<pattern>'.",
-        )),
+        [] => unreachable!(),
     }
 }
 
@@ -214,12 +311,7 @@ pub fn parse_selection_rules(files_content: &str) -> Result<Vec<SelectionRule>, 
             continue;
         }
 
-        let rule = if let Some(stripped) = trimmed.strip_prefix('!') {
-            parse_exclude_rule(trimmed, stripped, line_no)?
-        } else {
-            parse_include_rule(trimmed, line_no)?
-        };
-        rules.push(rule);
+        rules.push(parse_rule_line(trimmed, line_no)?);
     }
 
     Ok(rules)

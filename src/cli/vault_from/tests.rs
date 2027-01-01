@@ -45,7 +45,7 @@ fn test_handle_vault_from_rekeys_existing_enc_files_with_distinct_passphrases() 
     write_file_safe(
         &repo_dst.join("dotler.toml"),
         format!(
-            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"secret.env enc\"\n",
+            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e secret.env\"\n",
             vcfg_dst.vault_id, vcfg_dst.password_slot, vcfg_dst.recovery_slot
         )
         .as_bytes(),
@@ -55,7 +55,7 @@ fn test_handle_vault_from_rekeys_existing_enc_files_with_distinct_passphrases() 
         .encrypt_file(b"API_KEY=hello_world")
         .unwrap()
         .to_bytes();
-    write_file_safe(&repo_dst.join("sec/secret.env.dotler.enc"), &orig_enc).unwrap();
+    write_file_safe(&repo_dst.join("sec/secret.env.e.dotler"), &orig_enc).unwrap();
 
     let mut local_cfg = LocalConfig {
         default_repo: Some("dst".to_string()),
@@ -117,8 +117,8 @@ fn test_handle_vault_from_rekeys_existing_enc_files_with_distinct_passphrases() 
     assert_eq!(resp["data"]["vault_id"], vcfg_src.vault_id);
     assert_eq!(resp["data"]["rekeyed_files"], 1);
 
-    // Verify .dotler.enc file is now encrypted with vkey_src and decrypts back to original plaintext
-    let rekeyed_bytes = fs::read(repo_dst.join("sec/secret.env.dotler.enc")).unwrap();
+    // Verify .e.dotler file is now encrypted with vkey_src and decrypts back to original plaintext
+    let rekeyed_bytes = fs::read(repo_dst.join("sec/secret.env.e.dotler")).unwrap();
     let rekeyed_enc = EncryptedFile::from_bytes(&rekeyed_bytes).unwrap();
     assert_eq!(rekeyed_enc.vault_id, vkey_src.vault_id_bytes());
     let plain = vkey_src.decrypt_file(&rekeyed_enc).unwrap();
@@ -337,7 +337,7 @@ fn test_handle_vault_from_with_use_keyring_false_rekeys_without_touching_keyring
     write_file_safe(
         &repo_dst.join("dotler.toml"),
         format!(
-            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\nvault_hint = \"dst-hint\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"secret.env enc\"\n",
+            "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\nvault_hint = \"dst-hint\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e secret.env\"\n",
             vcfg_dst.vault_id, vcfg_dst.password_slot, vcfg_dst.recovery_slot
         )
         .as_bytes(),
@@ -347,7 +347,7 @@ fn test_handle_vault_from_with_use_keyring_false_rekeys_without_touching_keyring
         .encrypt_file(b"TOKEN=disabled_kr")
         .unwrap()
         .to_bytes();
-    write_file_safe(&repo_dst.join("sec/secret.env.dotler.enc"), &orig_enc).unwrap();
+    write_file_safe(&repo_dst.join("sec/secret.env.e.dotler"), &orig_enc).unwrap();
 
     let mut local_cfg = LocalConfig {
         default_repo: Some("dst".to_string()),
@@ -432,7 +432,7 @@ fn test_handle_vault_from_with_use_keyring_false_rekeys_without_touching_keyring
     );
 
     let rekeyed =
-        EncryptedFile::from_bytes(&fs::read(repo_dst.join("sec/secret.env.dotler.enc")).unwrap())
+        EncryptedFile::from_bytes(&fs::read(repo_dst.join("sec/secret.env.e.dotler")).unwrap())
             .unwrap();
     assert_eq!(
         vkey_src.decrypt_file(&rekeyed).unwrap().expose_secret(),
@@ -488,16 +488,20 @@ fn test_handle_vault_from_rekeys_nested_subgroups_once_and_migrates_legacy_enc()
         repo_dst.join("dotler.toml"),
         format!(
             "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n\
-             [app]\npath = \"~/app\"\nfiles = \"legacy.env enc\"\n\n\
-             [app.sub]\nfiles = \"nested.key enc=full\"\n",
+             [app]\npath = \"~/app\"\nfiles = \"+e legacy.env\"\n\n\
+             [app.sub]\nfiles = \"+ee nested.key\"\n",
             vcfg_dst.vault_id, vcfg_dst.password_slot, vcfg_dst.recovery_slot
         ),
     )
     .unwrap();
 
-    // Seed a legacy `.enc` file in parent group and a `.dotler.fenc` file in nested sub-group.
+    // Seed a legacy `.dotler.enc` file in parent group and an `.ee.dotler` file in nested sub-group.
     let legacy_enc = vkey_dst.encrypt_file(b"PARENT=legacy").unwrap();
-    fs::write(repo_dst.join("app/legacy.env.enc"), legacy_enc.to_bytes()).unwrap();
+    fs::write(
+        repo_dst.join("app/legacy.env.dotler.enc"),
+        legacy_enc.to_bytes(),
+    )
+    .unwrap();
     let (old_fenc_name, old_fenc) = vkey_dst
         .encrypt_full_file("nested.key", b"CHILD=secret")
         .unwrap();
@@ -561,20 +565,20 @@ fn test_handle_vault_from_rekeys_nested_subgroups_once_and_migrates_legacy_enc()
     assert_eq!(resp["data"]["vault_id"], vcfg_src.vault_id);
     assert_eq!(
         resp["data"]["rekeyed_files"], 2,
-        "parent legacy .enc + nested child .dotler.fenc must be re-keyed once each"
+        "parent legacy .dotler.enc + nested child .ee.dotler must be re-keyed once each"
     );
 
-    // Verify legacy `.enc` migrated to `.dotler.enc` and removed.
-    assert!(!repo_dst.join("app/legacy.env.enc").exists());
+    // Verify legacy `.dotler.enc` migrated to `.e.dotler` and removed.
+    assert!(!repo_dst.join("app/legacy.env.dotler.enc").exists());
     let migrated =
-        EncryptedFile::from_bytes(&fs::read(repo_dst.join("app/legacy.env.dotler.enc")).unwrap())
+        EncryptedFile::from_bytes(&fs::read(repo_dst.join("app/legacy.env.e.dotler")).unwrap())
             .unwrap();
     assert_eq!(
         vkey_src.decrypt_file(&migrated).unwrap().expose_secret(),
         b"PARENT=legacy"
     );
 
-    // Verify nested sub-group `.dotler.fenc` re-keyed once under the new vault token.
+    // Verify nested sub-group `.ee.dotler` re-keyed once under the new vault token.
     assert!(!repo_dst.join("app/sub").join(&old_fenc_name).exists());
     let (expected_new_fenc_name, _) = vkey_src
         .encrypt_full_file("nested.key", b"CHILD=secret")

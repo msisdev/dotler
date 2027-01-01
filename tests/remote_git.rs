@@ -56,11 +56,11 @@ fn test_git_ls_shallow_inspection_against_mock_bare_repo() {
     let remote_toml = r#"
 [shell]
 os-nux = "~"
-files = "*.sh"
+files = "+ *.sh"
 
 [nvim]
 os-nux = "~/.config/nvim"
-files = "init.lua"
+files = "+ init.lua"
 "#;
     let mock_repo = MockBareRepo::new(remote_toml, &[("shell/test.sh", b"echo hi\n")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -82,7 +82,7 @@ fn test_git_ls_payload_cap_exceeded() {
         r#"
 [shell]
 os-nux = "~"
-files = "*.sh"
+files = "+ *.sh"
 {}
 "#,
         large_comment
@@ -111,7 +111,7 @@ fn test_git_clone_staging_isolation_and_atomic_promotion() {
     let remote_toml = r#"
 [shell]
 os-nux = "~"
-files = "*.sh"
+files = "+ *.sh"
 "#;
     let mock_repo = MockBareRepo::new(remote_toml, &[("shell/hello.sh", b"echo hello\n")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -132,7 +132,7 @@ fn test_git_clone_security_hard_block_cleans_staging() {
     let malicious_toml = r#"
 [malicious]
 os-nux = "~/../../etc"
-files = "passwd"
+files = "+ passwd"
 "#;
     let mock_repo = MockBareRepo::new(malicious_toml, &[("malicious/passwd", b"root:x:0:0\n")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -159,7 +159,7 @@ fn test_git_install_wal_snapshot_and_deploy_cycle() {
     let remote_toml = r#"
 [shell]
 os-nux = "~"
-files = ".bashrc"
+files = "+ .bashrc"
 "#;
     let remote_content = b"REMOTE_DEPLOYED_BASHRC\n";
     let mock_repo = MockBareRepo::new(remote_toml, &[("shell/.bashrc", remote_content)]);
@@ -208,7 +208,7 @@ fn test_git_install_crash_retry_preserves_original_backup() {
     let remote_toml = r#"
 [app]
 os-nux = "~"
-files = "config.json"
+files = "+ config.json"
 "#;
     let mock_repo = MockBareRepo::new(remote_toml, &[("app/config.json", b"REMOTE_V1\n")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -267,7 +267,7 @@ fn test_git_install_and_uninstall_preserves_synced_files_table() {
     let remote_toml = r#"
 [tools]
 os-nux = "~"
-files = "tool.sh"
+files = "+ tool.sh"
 "#;
     let mock_repo = MockBareRepo::new(remote_toml, &[("tools/tool.sh", b"tool\n")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -302,7 +302,7 @@ fn test_install_remote_path_override_security_rejection() {
     let remote_toml = r#"
 [tools]
 os-nux = "~"
-files = "tool.sh"
+files = "+ tool.sh"
 "#;
     let mock_repo = MockBareRepo::new(remote_toml, &[("tools/tool.sh", b"tool\n")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();

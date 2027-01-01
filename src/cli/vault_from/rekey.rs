@@ -12,9 +12,9 @@ use crate::core::vault_loader::{
 };
 use crate::crypto::SecretString;
 use crate::crypto::vault::{
-    EncryptedFile, FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIX, VaultKey, VaultSlot,
-    is_content_enc_name, is_full_enc_name, is_legacy_dotler_archive_bytes,
-    parse_legacy_fenc_filename_stem,
+    EncryptedFile, FullEncryptedFile, VaultKey, VaultSlot, is_content_enc_name, is_full_enc_name,
+    is_legacy_dotler_archive_bytes, parse_legacy_fenc_filename_stem,
+    strip_legacy_content_enc_suffix,
 };
 use crate::engine::EngineError;
 
@@ -60,7 +60,7 @@ fn repo_has_rekey_candidates(
                 if fenc_file.vault_id != new_vid_bytes {
                     return Ok(true);
                 }
-            } else if fname.ends_with(LEGACY_CONTENT_ENC_SUFFIX)
+            } else if strip_legacy_content_enc_suffix(&fname).is_some()
                 || parse_legacy_fenc_filename_stem(&fname).is_some()
             {
                 let bytes = std::fs::read(entry.path())?;

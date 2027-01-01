@@ -77,13 +77,72 @@ fn tidy_converts_plain_and_enc_in_repo_and_removes_stale_copies() {
     fs::write(env.repo_dir.join("sec/secret.txt"), b"top-secret").unwrap();
 
     let toml = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \"secret.txt enc\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \"+e secret.txt\"\n",
         vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
     );
     let rep = env.run(&toml, Some(&vkey), TidyOrphanPolicy::KeepOnOs);
     assert_eq!(rep.encrypted_in_repo, 1);
     assert!(!env.repo_dir.join("sec/secret.txt").exists());
-    assert!(env.repo_dir.join("sec/secret.txt.dotler.enc").is_file());
+    assert!(env.repo_dir.join("sec/secret.txt.e.dotler").is_file());
+}
+
+#[test]
+fn tidy_migrates_legacy_dotler_enc_fenc_and_short_enc_fenc_to_new_dotler_suffixes() {
+    let env = TidyTestEnv::new();
+    fs::create_dir_all(env.repo_dir.join("sec")).unwrap();
+
+    let pass = SecretString::new("tidy-legacy-migrate-pass".to_string());
+    let (vcfg, vkey, _) = init_vault(&pass).unwrap();
+
+    // Seed all 4 legacy suffixes: .dotler.enc, .enc, .dotler.fenc, .fenc
+    let enc_a = vkey.encrypt_file(b"val-a").unwrap().to_bytes();
+    let enc_b = vkey.encrypt_file(b"val-b").unwrap().to_bytes();
+    fs::write(env.repo_dir.join("sec/a.env.dotler.enc"), &enc_a).unwrap();
+    fs::write(env.repo_dir.join("sec/b.env.enc"), &enc_b).unwrap();
+
+    let (fname_c, fenc_c) = vkey.encrypt_full_file("sub/c.key", b"val-c").unwrap();
+    let stem_c = crate::crypto::parse_fenc_filename_stem(&fname_c).unwrap();
+    let (fname_d, fenc_d) = vkey.encrypt_full_file("sub/d.key", b"val-d").unwrap();
+    let stem_d = crate::crypto::parse_fenc_filename_stem(&fname_d).unwrap();
+    fs::write(
+        env.repo_dir.join(format!("sec/{stem_c}.dotler.fenc")),
+        fenc_c.to_bytes(),
+    )
+    .unwrap();
+    fs::write(
+        env.repo_dir.join(format!("sec/{stem_d}.fenc")),
+        fenc_d.to_bytes(),
+    )
+    .unwrap();
+
+    let toml = format!(
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"\"\"\n+e  *.env\n+ee sub/*\n\"\"\"\n",
+        vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
+    );
+    let rep = env.run(&toml, Some(&vkey), TidyOrphanPolicy::KeepOnOs);
+    assert_eq!(rep.encrypted_in_repo, 4);
+
+    assert!(!env.repo_dir.join("sec/a.env.dotler.enc").exists());
+    assert!(!env.repo_dir.join("sec/b.env.enc").exists());
+    assert!(
+        !env.repo_dir
+            .join(format!("sec/{stem_c}.dotler.fenc"))
+            .exists()
+    );
+    assert!(!env.repo_dir.join(format!("sec/{stem_d}.fenc")).exists());
+
+    assert!(env.repo_dir.join("sec/a.env.e.dotler").is_file());
+    assert!(env.repo_dir.join("sec/b.env.e.dotler").is_file());
+    assert!(
+        env.repo_dir
+            .join(format!("sec/{stem_c}.ee.dotler"))
+            .is_file()
+    );
+    assert!(
+        env.repo_dir
+            .join(format!("sec/{stem_d}.ee.dotler"))
+            .is_file()
+    );
 }
 
 #[test]
@@ -92,7 +151,7 @@ fn tidy_keep_on_os_vs_purge_from_os() {
     let orphan_file = env.home_dir.join("orphan.conf");
     fs::write(&orphan_file, b"keep me").unwrap();
 
-    let toml = "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \"!*\"\n";
+    let toml = "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nfiles = \"- *\"\n";
     env.record_orphan(&orphan_file, 1);
     let rep_keep = env.run(toml, None, TidyOrphanPolicy::KeepOnOs);
     assert_eq!(rep_keep.untracked_kept_orphans.len(), 1);
@@ -119,7 +178,7 @@ fn tidy_prunes_empty_subdirectories_in_repo_and_os_preserving_group_roots() {
     fs::create_dir_all(orphan_os.parent().unwrap()).unwrap();
     fs::write(&orphan_os, b"-- old\n").unwrap();
 
-    let toml = "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nos-win = \"~/.config/nvim\"\nos-bsd = \"~/.config/nvim\"\nfiles = \"!*\\ninit.lua\"\n";
+    let toml = "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nos-win = \"~/.config/nvim\"\nos-bsd = \"~/.config/nvim\"\nfiles = \"- *\\n+ init.lua\"\n";
 
     env.state_db
         .upsert_synced_file(&SyncedFileRecord {
@@ -188,7 +247,7 @@ fn tidy_prunes_locally_deleted_repo_files_and_preserves_unexported_files() {
     let (vcfg, vkey, _) = init_vault(&pass).unwrap();
     let sec_os = env.home_dir.join(".config").join("sec");
     fs::create_dir_all(&sec_os).unwrap();
-    let enc_repo = env.repo_dir.join("sec/old.key.dotler.enc");
+    let enc_repo = env.repo_dir.join("sec/old.key.e.dotler");
     fs::create_dir_all(enc_repo.parent().unwrap()).unwrap();
     let enc_bytes = vkey.encrypt_file(b"secret").unwrap().to_bytes();
     fs::write(&enc_repo, &enc_bytes).unwrap();
@@ -216,7 +275,7 @@ fn tidy_prunes_locally_deleted_repo_files_and_preserves_unexported_files() {
     }
 
     let toml = format!(
-        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[notes]\nos-nux = \"~/.config/notes\"\nos-mac = \"~/.config/notes\"\nos-win = \"~/.config/notes\"\nos-bsd = \"~/.config/notes\"\nfiles = \"*\"\n\n[sec]\nos-nux = \"~/.config/sec\"\nos-mac = \"~/.config/sec\"\nos-win = \"~/.config/sec\"\nos-bsd = \"~/.config/sec\"\nfiles = \"* enc\"\n",
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[notes]\nos-nux = \"~/.config/notes\"\nos-mac = \"~/.config/notes\"\nos-win = \"~/.config/notes\"\nos-bsd = \"~/.config/notes\"\nfiles = \"+ *\"\n\n[sec]\nos-nux = \"~/.config/sec\"\nos-mac = \"~/.config/sec\"\nos-win = \"~/.config/sec\"\nos-bsd = \"~/.config/sec\"\nfiles = \"+e *\"\n",
         vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
     );
     let repo_cfg = RepoConfig::parse(&toml).unwrap();
@@ -310,7 +369,7 @@ fn tidy_purge_on_cwd_group_isolates_other_projects_and_prunes_empty_subdirs() {
         .acquire(Duration::from_millis(500), Duration::from_millis(10))
         .unwrap();
 
-    let initial_toml = "[proj]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"\"\"\nnested/app.env\nold/legacy.env\n\"\"\"\n";
+    let initial_toml = "[proj]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"\"\"\n+ nested/app.env\n+ old/legacy.env\n\"\"\"\n";
     let initial_cfg = RepoConfig::parse(initial_toml).unwrap();
 
     // Export in project_a and project_b.
@@ -333,7 +392,7 @@ fn tidy_purge_on_cwd_group_isolates_other_projects_and_prunes_empty_subdirs() {
     assert!(project_b.join("old/legacy.env").is_file());
 
     // Remove `old/legacy.env` from rules and run `tidy --purge` inside `project_b`.
-    let updated_toml = "[proj]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"nested/app.env\"\n";
+    let updated_toml = "[proj]\nos-nux = \".\"\nos-mac = \".\"\nos-win = \".\"\nos-bsd = \".\"\nfiles = \"+ nested/app.env\"\n";
     let updated_cfg = RepoConfig::parse(updated_toml).unwrap();
     let eng_b = SyncEngine::new(
         "shared",
@@ -402,7 +461,7 @@ fn tidy_cancellation_preserves_state_db_on_hierarchy_noop_reassignment() {
 
     // Add `[notes.sleep]` while `notes/sleep/log.md` is already in place (no-op file move)
     // alongside a pending `RemoveExcluded` (`drop.md`) so confirmation is triggered.
-    let toml = "[notes]\nos-nux = \"~/notes\"\nos-mac = \"~/notes\"\nos-win = \"~/notes\"\nos-bsd = \"~/notes\"\nfiles = \"\"\n\n[notes.sleep]\nfiles = \"*\"\n";
+    let toml = "[notes]\nos-nux = \"~/notes\"\nos-mac = \"~/notes\"\nos-win = \"~/notes\"\nos-bsd = \"~/notes\"\nfiles = \"\"\n\n[notes.sleep]\nfiles = \"+ *\"\n";
     let repo_cfg = RepoConfig::parse(toml).unwrap();
     let engine = SyncEngine::new(
         "main",
@@ -462,7 +521,7 @@ fn tidy_skip_encrypted_preserves_full_enc_orphans() {
         })
         .unwrap();
 
-    // Remove the `enc=full` rule so `api.key` becomes an orphan while its `.dotler.fenc` remains.
+    // Remove the `+ee` rule so `api.key` becomes an orphan while its `.ee.dotler` remains.
     let toml = format!(
         "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~/.config/sec\"\nos-mac = \"~/.config/sec\"\nos-win = \"~/.config/sec\"\nos-bsd = \"~/.config/sec\"\nfiles = \"\"\n",
         vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot

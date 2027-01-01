@@ -243,7 +243,7 @@ fn test_find_ancestor_repo_dir_walks_upward_to_nearest_dotler_toml() {
 
     assert_eq!(find_ancestor_repo_dir(&nested_sub), None);
 
-    fs::write(repo_root.join("dotler.toml"), "[nvim]\nfiles = \"*\"\n").unwrap();
+    fs::write(repo_root.join("dotler.toml"), "[nvim]\nfiles = \"+ *\"\n").unwrap();
     assert_eq!(find_ancestor_repo_dir(&nested_sub), Some(repo_root.clone()));
     assert_eq!(find_ancestor_repo_dir(&repo_root), Some(repo_root));
 }
@@ -324,7 +324,7 @@ fn test_resolve_repo_path_from_dir_uses_collision_free_label_for_unregistered_cw
         fs::create_dir_all(d).unwrap();
         fs::write(
             d.join("dotler.toml"),
-            "[shell]\nos-nux = \"~\"\nfiles = \".bashrc\"\n",
+            "[shell]\nos-nux = \"~\"\nfiles = \"+ .bashrc\"\n",
         )
         .unwrap();
     }

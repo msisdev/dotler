@@ -138,7 +138,7 @@ mod tests {
         fs::create_dir_all(&repo_dir).unwrap();
         fs::write(
             repo_dir.join("dotler.toml"),
-            "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nfiles = \"*\"\n",
+            "[nvim]\nos-nux = \"~/.config/nvim\"\nos-mac = \"~/.config/nvim\"\nfiles = \"+ *\"\n",
         )
         .unwrap();
 

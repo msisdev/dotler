@@ -91,7 +91,7 @@ fn decode_full_encrypted_entry(
         return Err(EngineError::EncryptionMismatch {
             path: entry_path.to_path_buf(),
             reason: format!(
-                "Remote repository file '{rel_path_str}' (.dotler.fenc) conflicts with selection rule in dotler.toml."
+                "Remote repository file '{rel_path_str}' (.ee.dotler) conflicts with selection rule in dotler.toml."
             ),
         });
     }

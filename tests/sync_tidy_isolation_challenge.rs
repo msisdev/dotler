@@ -91,7 +91,7 @@ fn test_stale_dotler_tmp_files_completely_ignored_by_plan_and_tidy() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "valid.sh"
+files = "+ valid.sh"
 "#;
     let config = RepoConfig::parse(toml_str).unwrap();
 
@@ -137,7 +137,7 @@ fn test_tidy_orphan_cleanup_modifies_synced_files_and_never_touches_installed_fi
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "active.txt"
+files = "+ active.txt"
 "#;
     let config = RepoConfig::parse(toml_str).unwrap();
 
@@ -274,7 +274,7 @@ fn test_tidy_installed_file_never_classified_as_synced_orphan() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "missing_file.txt"
+files = "+ missing_file.txt"
 "#;
     let config = RepoConfig::parse(toml_str).unwrap();
 
@@ -340,8 +340,8 @@ os-nux = "~"
 os-mac = "~"
 os-win = "~"
 files = """
-empty_plain.txt
-empty_enc.sec enc
++  empty_plain.txt
++e empty_enc.sec
 """
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
@@ -369,7 +369,7 @@ empty_enc.sec enc
     assert!(
         sandbox
             .repo_dir
-            .join("empty_group/empty_enc.sec.dotler.enc")
+            .join("empty_group/empty_enc.sec.e.dotler")
             .is_file()
     );
 
@@ -395,7 +395,7 @@ fn test_dry_run_guarantees_zero_filesystem_and_database_mutations() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "test.txt"
+files = "+ test.txt"
 "#;
     let config = RepoConfig::parse(toml_str).unwrap();
 

@@ -11,8 +11,8 @@ use crate::config::repo::{
 };
 use crate::config::state::{SyncedFileRecord, TMP_FILE_PREFIX};
 use crate::crypto::vault::{
-    FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIX, is_full_enc_name, is_legacy_dotler_archive_bytes,
-    parse_legacy_fenc_filename_stem, strip_content_enc_suffix,
+    FullEncryptedFile, is_full_enc_name, is_legacy_dotler_archive_bytes,
+    parse_legacy_fenc_filename_stem, strip_content_enc_suffix, strip_legacy_content_enc_suffix,
 };
 use crate::engine::EngineError;
 use crate::engine::observer::PlanPreviewEntry;
@@ -201,7 +201,7 @@ pub(super) fn classify_repo_artifact(
         }
         return Ok(Some((RepoArtifactKind::Plain, rel_str)));
     }
-    if let Some(stripped) = rel_str.strip_suffix(LEGACY_CONTENT_ENC_SUFFIX) {
+    if let Some(stripped) = strip_legacy_content_enc_suffix(&rel_str) {
         let raw_bytes = fs::read(path)?;
         if is_legacy_dotler_archive_bytes(&raw_bytes, expected_vid) {
             if engine.skip_encrypted {

@@ -26,7 +26,7 @@ fn test_export_idempotency_avoids_io_and_preserves_file_inode_and_mtime() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "shell/.bashrc"
+files = "+ shell/.bashrc"
 "#;
     let config = RepoConfig::parse(toml_str).unwrap();
 
@@ -117,7 +117,7 @@ recovery_slot = "{}"
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "credentials.env enc"
+files = "+e credentials.env"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );
@@ -137,7 +137,7 @@ files = "credentials.env enc"
     assert_eq!(report1.processed, 1);
     assert_eq!(report1.skipped, 0);
 
-    let enc_path = sandbox.repo_dir.join("secrets/credentials.env.dotler.enc");
+    let enc_path = sandbox.repo_dir.join("secrets/credentials.env.e.dotler");
     assert!(enc_path.is_file());
     let raw_enc_initial = fs::read(&enc_path).unwrap();
 
@@ -212,7 +212,7 @@ recovery_slot = "{}"
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "token.txt enc"
+files = "+e token.txt"
 "#,
         vault_cfg.vault_id, vault_cfg.password_slot, vault_cfg.recovery_slot
     );
@@ -237,7 +237,7 @@ files = "token.txt enc"
 
     // Intentionally corrupt the repository file with invalid garbage
     let enc_path =
-        sandbox.write_repo_file("secrets/token.txt.dotler.enc", b"INVALID_GARBAGE_PAYLOAD");
+        sandbox.write_repo_file("secrets/token.txt.e.dotler", b"INVALID_GARBAGE_PAYLOAD");
 
     let engine = sandbox.sync_engine(&config, Some(&vault_key));
     let plans = engine.plan(None, &lock).unwrap();
@@ -265,7 +265,7 @@ fn test_export_conflict_guard_aborts_with_exit_code_1_and_preserves_local_edits(
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "app/config.json"
+files = "+ app/config.json"
 "#;
     let config = RepoConfig::parse(toml_str).unwrap();
 
@@ -365,9 +365,9 @@ os-nux = "~"
 os-mac = "~"
 os-win = "~"
 files = """
-file_a.txt
-file_b.txt
-file_c.txt
++ file_a.txt
++ file_b.txt
++ file_c.txt
 """
 "#;
     let config = RepoConfig::parse(toml_str).unwrap();

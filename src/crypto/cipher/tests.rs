@@ -115,6 +115,25 @@ fn test_full_encrypted_file_roundtrip_swap_and_cross_format_rejection() {
         Err(VaultError::DecryptionFailed(_))
     ));
 
+    // Legacy full-encrypted suffixes (.dotler.fenc and .fenc) must also decrypt cleanly
+    let stem = parse_fenc_filename_stem(&fname_a).unwrap();
+    for legacy_ext in LEGACY_FULL_ENC_SUFFIXES {
+        let legacy_name = format!("{stem}{legacy_ext}");
+        assert_eq!(parse_legacy_fenc_filename_stem(&legacy_name), Some(stem));
+        let (legacy_rel, legacy_plain) = key1.decrypt_full_file(&legacy_name, &parsed_a).unwrap();
+        assert_eq!(legacy_rel, "clients/acme-prod/api.key");
+        assert_eq!(legacy_plain.expose_secret().as_slice(), b"sk_live_secret");
+    }
+    assert_eq!(
+        strip_legacy_content_enc_suffix("secret.env.dotler.enc"),
+        Some("secret.env")
+    );
+    assert_eq!(
+        strip_legacy_content_enc_suffix("secret.env.enc"),
+        Some("secret.env")
+    );
+    assert_eq!(strip_legacy_content_enc_suffix("secret.env.e.dotler"), None);
+
     // Different vault key produces a different filename token and rejects decryption
     assert_ne!(
         fname_a,

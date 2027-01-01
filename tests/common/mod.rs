@@ -226,7 +226,7 @@ pub type AgentTestSandbox = CliTestSandbox;
 
 impl CliTestSandbox {
     pub fn new() -> Self {
-        let toml = "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"\"\"\n*\n\"\"\"\n";
+        let toml = "[shell]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nos-bsd = \"~\"\nfiles = \"\"\"\n+ *\n\"\"\"\n";
         Self::with_seed(
             toml,
             Some(("shell/sample.sh", "#!/bin/sh\necho ok\n")),
@@ -235,7 +235,7 @@ impl CliTestSandbox {
     }
 
     pub fn new_agent() -> Self {
-        let toml = "[shell]\npath = \"~\"\nfiles = \"\"\"\n*\n!*.log\n\"\"\"\n";
+        let toml = "[shell]\npath = \"~\"\nfiles = \"\"\"\n+ *\n- *.log\n\"\"\"\n";
         Self::with_seed(toml, None, false)
     }
 

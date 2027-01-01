@@ -145,7 +145,7 @@ fn read_tools() -> Vec<McpToolDefinition> {
     vec![
         tool_def(
             "dotler_briefing",
-            "Retrieve comprehensive agent briefing including dotler.toml syntax, selection rules (enc, tpl), device profile, and security guardrails.",
+            "Retrieve comprehensive agent briefing including dotler.toml syntax, 2-column selection rules (+, +t, +e, +ee, -), device profile, and security guardrails.",
             json!({ "cwd": string_prop(CWD_DISCOVERY_DESC) }),
             &[],
         ),
@@ -202,7 +202,7 @@ fn sync_tools() -> Vec<McpToolDefinition> {
         ),
         tool_def(
             "dotler_tidy",
-            "Reconcile in-repo file formats (plain vs .dotler.enc / .dotler.fenc), prune repository copies of tracked files deleted locally, and clean up untracked orphans (safely keeps OS files by default).",
+            "Reconcile in-repo file formats (plain vs .e.dotler / .ee.dotler, migrating legacy .dotler.enc / .dotler.fenc / .enc / .fenc), prune repository copies of tracked files deleted locally, and clean up untracked orphans (safely keeps OS files by default).",
             json!({
                 "repo": string_prop(REPO_DESC),
                 "groups": string_array_prop(GROUPS_DESC),

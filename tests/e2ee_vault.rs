@@ -243,7 +243,7 @@ vault_hint = "work-laptop"
 
 [shell]
 os-nux = "~"
-files = ".zshrc"
+files = "+ .zshrc"
 "#,
         orig_cfg.vault_id, orig_cfg.password_slot, orig_cfg.recovery_slot
     );
@@ -408,7 +408,7 @@ fn test_e2e_multi_vault_keyring_isolation_shared_init_and_fallback() {
     let append_group = |dir: &std::path::Path, file: &str| {
         let mut s = fs::read_to_string(dir.join("dotler.toml")).unwrap();
         s.push_str(&format!(
-            "\n[secrets]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"{file} enc\"\n"
+            "\n[secrets]\nos-nux = \"~\"\nos-mac = \"~\"\nos-win = \"~\"\nfiles = \"+e {file}\"\n"
         ));
         fs::write(dir.join("dotler.toml"), s).unwrap();
     };

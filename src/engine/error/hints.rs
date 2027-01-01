@@ -95,7 +95,8 @@ fn config_error_hint(err: &ConfigError) -> String {
             "Run 'dotler vault init' to initialize vault encryption before syncing encrypted files.".to_string()
         }
         ConfigError::InvalidTemplateContent { .. } => {
-            "Remove the 'tpl' attribute from binary or non-UTF-8 files in dotler.toml.".to_string()
+            "Remove the 't' template modifier (e.g. use '+', '+e', or '+ee') from binary or non-UTF-8 files in dotler.toml."
+                .to_string()
         }
         ConfigError::UnknownField { hint, .. }
         | ConfigError::UnknownOsKey { hint, .. }

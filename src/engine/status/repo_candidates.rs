@@ -12,15 +12,15 @@ use crate::config::repo::{
 };
 use crate::config::state::TMP_FILE_PREFIX;
 use crate::crypto::vault::{
-    FullEncryptedFile, LEGACY_CONTENT_ENC_SUFFIX, is_full_enc_name, is_legacy_dotler_archive_bytes,
-    parse_legacy_fenc_filename_stem, strip_content_enc_suffix,
+    FullEncryptedFile, is_full_enc_name, is_legacy_dotler_archive_bytes,
+    parse_legacy_fenc_filename_stem, strip_content_enc_suffix, strip_legacy_content_enc_suffix,
 };
 use crate::engine::EngineError;
 use crate::engine::sync::SyncEngine;
 
 use super::reconcile::GroupPlanContext;
 
-/// Scans ancestor groups for misplaced `.dotler.fenc` archives belonging to a sub-group.
+/// Scans ancestor groups for misplaced `.ee.dotler` (or legacy full-encrypted) archives belonging to a sub-group.
 pub(super) fn collect_misplaced_ancestor_targets(
     engine: &SyncEngine,
 ) -> Result<BTreeSet<PathBuf>, EngineError> {
@@ -140,7 +140,7 @@ fn collect_repo_candidates(
             try_record_fenc_candidate(ctx, rel, &fname, &bytes, candidates, misplaced_rels)?;
             continue;
         }
-        if let Some(stripped) = rel_str.strip_suffix(LEGACY_CONTENT_ENC_SUFFIX)
+        if let Some(stripped) = strip_legacy_content_enc_suffix(&rel_str)
             && let Ok(bytes) = fs::read(entry.path())
             && is_legacy_dotler_archive_bytes(&bytes, expected_vid)
         {

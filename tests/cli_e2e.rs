@@ -94,7 +94,7 @@ fn test_e2e_exit_codes_0_to_4_comprehensive() {
     // Code 3 (EXIT_SECURITY_BLOCKED): Path traversal attempt in dotler.toml
     let evil_toml = r#"[evil]
 path = "~/../../etc"
-files = "*"
+files = "+ *"
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), evil_toml).unwrap();
     let code3_out = sandbox.cmd().arg("check").output().unwrap();
@@ -110,7 +110,7 @@ os-nux = "~"
 os-mac = "~"
 os-win = "~"
 files = """
-*
++ *
 """
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), clean_toml).unwrap();
@@ -184,7 +184,7 @@ os-nux = "~"
 os-mac = "~"
 os-win = "~"
 os-bsd = "~"
-files = "*"
+files = "+ *"
 "#;
     fs::write(sandbox.repo_dir.join("dotler.toml"), toml_content).unwrap();
 
@@ -362,7 +362,7 @@ fn test_e2e_encryption_mismatch_export_and_check_exit_code_1() {
 os-nux = "~"
 os-mac = "~"
 os-win = "~"
-files = "sec.txt enc"
+files = "+e sec.txt"
 "#;
     let mut manifest = fs::read_to_string(sandbox.repo_dir.join("dotler.toml")).unwrap();
     manifest.push_str(&format!("\n{toml_content}"));

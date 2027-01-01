@@ -136,7 +136,7 @@ fn temp_dir_guard_cleans_up_on_drop_and_preserves_when_defused() {
 fn fetch_http_text_reads_file_url_and_rejects_oversized_payload() {
     let tmp = tempfile::tempdir().unwrap();
     let sample = tmp.path().join("dotler.toml");
-    fs::write(&sample, "[shell]\nos-nux = \"~\"\nfiles = \".bashrc\"\n").unwrap();
+    fs::write(&sample, "[shell]\nos-nux = \"~\"\nfiles = \"+ .bashrc\"\n").unwrap();
     let url = format!("file://{}", sample.display());
 
     let text = fetch_http_text(&url, 1024).unwrap();
@@ -216,7 +216,7 @@ fn clone_shallow_rejects_git_symlink_entries_and_fetch_file_honors_branch() {
     run(&["config", "user.email", "test@dotler.dev"]);
     fs::write(
         wt.join("dotler.toml"),
-        "[main_grp]\nos-nux = \"~\"\nfiles = \"a\"\n",
+        "[main_grp]\nos-nux = \"~\"\nfiles = \"+ a\"\n",
     )
     .unwrap();
     run(&["add", "."]);
@@ -225,7 +225,7 @@ fn clone_shallow_rejects_git_symlink_entries_and_fetch_file_honors_branch() {
     run(&["checkout", "-b", "feature"]);
     fs::write(
         wt.join("dotler.toml"),
-        "[feature_grp]\nos-nux = \"~\"\nfiles = \"b\"\n",
+        "[feature_grp]\nos-nux = \"~\"\nfiles = \"+ b\"\n",
     )
     .unwrap();
     run(&["add", "."]);
@@ -304,7 +304,7 @@ fn clone_shallow_remote_http_succeeds_without_host_gitconfig_committer() {
     run(&["config", "user.email", "test@dotler.dev"], &wt);
     fs::write(
         wt.join("dotler.toml"),
-        "[shell]\ndefault = \"~\"\nfiles = \"hello.conf\"\n",
+        "[shell]\ndefault = \"~\"\nfiles = \"+ hello.conf\"\n",
     )
     .unwrap();
     fs::create_dir_all(wt.join("shell")).unwrap();

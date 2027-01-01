@@ -25,7 +25,7 @@ fn test_install_remote_repeated_retries_preserve_original_backup_strictly() {
     let remote_toml = r#"
 [tool]
 os-nux = "~"
-files = "my_tool.conf"
+files = "+ my_tool.conf"
 "#;
     let mock_repo = MockGitRepo::new(
         remote_toml,
@@ -121,7 +121,7 @@ fn test_install_remote_fresh_file_repeated_install_and_uninstall() {
     let remote_toml = r#"
 [app]
 os-nux = "~"
-files = "new_app.conf"
+files = "+ new_app.conf"
 "#;
     let mock_repo = MockGitRepo::new(
         remote_toml,
@@ -207,7 +207,7 @@ fn test_uninstall_remote_idempotency_multi_run() {
     let remote_toml = r#"
 [shell]
 os-nux = "~"
-files = "script.sh"
+files = "+ script.sh"
 "#;
     let mock_repo = MockGitRepo::new(remote_toml, &[("shell/script.sh", b"echo hi\n")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -251,7 +251,7 @@ fn test_uninstall_remote_dry_run_leaves_filesystem_and_db_intact() {
     let remote_toml = r#"
 [editor]
 os-nux = "~"
-files = "editor.rc"
+files = "+ editor.rc"
 "#;
     let mock_repo = MockGitRepo::new(remote_toml, &[("editor/editor.rc", b"REMOTE_CONFIG\n")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -301,7 +301,7 @@ fn test_clone_repo_non_empty_dest_aborts() {
     let remote_toml = r#"
 [shell]
 os-nux = "~"
-files = "*.sh"
+files = "+ *.sh"
 "#;
     let mock_repo = MockGitRepo::new(remote_toml, &[("shell/test.sh", b"echo 1")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -326,7 +326,7 @@ fn test_clone_repo_unknown_selector_aborts() {
     let remote_toml = r#"
 [shell]
 os-nux = "~"
-files = "*.sh"
+files = "+ *.sh"
 "#;
     let mock_repo = MockGitRepo::new(remote_toml, &[("shell/test.sh", b"echo 1")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -351,7 +351,7 @@ fn test_install_remote_unknown_group_aborts() {
     let remote_toml = r#"
 [shell]
 os-nux = "~"
-files = "*.sh"
+files = "+ *.sh"
 "#;
     let mock_repo = MockGitRepo::new(remote_toml, &[("shell/test.sh", b"echo 1")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -382,8 +382,8 @@ fn test_install_remote_respects_exclusion_rules() {
 [pkg]
 os-nux = "~"
 files = """
-*
-!ignored.txt
++ *
+- ignored.txt
 """
 "#;
     let mock_repo = MockGitRepo::new(
@@ -482,7 +482,7 @@ os-nux = "~"
 os-mac = "~"
 os-win = "~"
 os-bsd = "~"
-files = "keep_me.conf"
+files = "+ keep_me.conf"
 "#;
     let mock_repo = MockGitRepo::new(remote_toml, &[("tool/keep_me.conf", b"REMOTE_CONTENT\n")]);
     let url = parse_url(&mock_repo.clone_url).unwrap();
@@ -549,7 +549,7 @@ os-nux = "~/.config/app"
 os-mac = "~/.config/app"
 os-win = "~/.config/app"
 os-bsd = "~/.config/app"
-files = "precious.conf"
+files = "+ precious.conf"
 "#;
     let mock_repo1 = MockGitRepo::new(
         remote_toml_parent,
@@ -594,7 +594,7 @@ os-nux = "~"
 os-mac = "~"
 os-win = "~"
 os-bsd = "~"
-files = "leaf.conf"
+files = "+ leaf.conf"
 "#;
     let mock_repo2 = MockGitRepo::new(remote_toml_file, &[("leaf/leaf.conf", b"LEAF\n")]);
     let url2 = parse_url(&mock_repo2.clone_url).unwrap();

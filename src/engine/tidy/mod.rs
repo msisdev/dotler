@@ -1,4 +1,4 @@
-//! Repository in-place format reconciliation (`foo` <-> `foo.dotler.enc` / `<token>.dotler.fenc`) and orphan cleanup (`tidy`).
+//! Repository in-place format reconciliation (`foo` <-> `foo.e.dotler` / `<token>.ee.dotler`) and orphan cleanup (`tidy`).
 
 mod execute;
 mod orphans;

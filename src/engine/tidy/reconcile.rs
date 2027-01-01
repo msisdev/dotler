@@ -11,9 +11,10 @@ use crate::engine::EngineError;
 use crate::engine::observer::{PlanActionKind, PlanDirection, PlanPreviewEntry};
 
 use super::planner::{
-    PlannedRepoTidyOp, RepoArtifactKind, RepoTidyKind, RepoTidyPlanState, classify_repo_artifact,
+    DeferredLedgerSync, PlannedRepoTidyOp, RepoArtifactKind, RepoTidyKind, RepoTidyPlanState,
+    classify_repo_artifact,
 };
-use super::{require_vault, sync_ledger_group_if_needed};
+use super::require_vault;
 
 struct ResolvedRepoEntry<'a> {
     path: &'a Path,
@@ -249,14 +250,13 @@ fn record_noop_repo_entry(
     entry: ResolvedRepoEntry<'_>,
     direction: PlanDirection,
 ) -> Result<(), EngineError> {
-    sync_ledger_group_if_needed(
-        state.engine,
-        state.synced_by_target,
-        &entry.os_path_str,
-        entry.owner_group,
-        &entry.clean_rel,
-        state.dry_run,
-    )?;
+    if !state.dry_run {
+        state.deferred_ledger_syncs.push(DeferredLedgerSync {
+            os_target_str: entry.os_path_str,
+            owner_group: entry.owner_group.to_string(),
+            clean_rel: entry.clean_rel,
+        });
+    }
     push_repo_preview(
         state.preview_entries,
         entry.owner_group,

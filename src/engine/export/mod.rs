@@ -92,6 +92,9 @@ fn prepare_export_plan<'p>(
     force: bool,
     preview_entries: &mut Vec<PlanPreviewEntry>,
 ) -> Result<Option<PreparedExport<'p>>, EngineError> {
+    if plan.status == FileSyncStatus::Orphaned {
+        return Ok(None);
+    }
     if is_symlink(&plan.repo_file_path) {
         return Err(EngineError::HardBlockedPath {
             path: plan.repo_file_path.clone(),

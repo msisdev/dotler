@@ -390,3 +390,105 @@ fn in_project_cwd_import_and_export_roundtrip_with_content_and_full_encryption()
         toml
     );
 }
+
+#[test]
+fn import_and_export_skip_orphaned_excluded_files_including_encrypted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home_dir = tmp.path().join("home");
+    let repo_dir = tmp.path().join("repo");
+    fs::create_dir_all(home_dir.join(".config/app")).unwrap();
+    fs::create_dir_all(repo_dir.join("app")).unwrap();
+
+    let pass = crate::crypto::SecretString::new("orphan-guard-pass".to_string());
+    let (vcfg, vkey, _) = crate::crypto::vault::init_vault(&pass).unwrap();
+    let initial_toml = format!(
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[app]\nos-nux = \"~/.config/app\"\nos-mac = \"~/.config/app\"\nos-win = \"~/.config/app\"\nos-bsd = \"~/.config/app\"\nfiles = \"\"\"\nplain.conf\nsecret.env enc\n\"\"\"\n",
+        vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
+    );
+    let initial_cfg = RepoConfig::parse(&initial_toml).unwrap();
+    let state_db = StateDb::open(&tmp.path().join("state.db")).unwrap();
+    let lock = DotlerLock::new(tmp.path().join("dotler.lock"))
+        .acquire(Duration::from_millis(500), Duration::from_millis(10))
+        .unwrap();
+
+    fs::write(home_dir.join(".config/app/plain.conf"), b"v1-plain\n").unwrap();
+    fs::write(home_dir.join(".config/app/secret.env"), b"v1-secret\n").unwrap();
+
+    let eng_init = SyncEngine::new(
+        "main",
+        &repo_dir,
+        &initial_cfg,
+        &state_db,
+        vec![],
+        OsInfo::detect(),
+        Some(&vkey),
+    )
+    .with_home_dir(&home_dir);
+    let init_plans = eng_init.plan(None, &lock).unwrap();
+    assert_eq!(
+        eng_init
+            .import_files(&init_plans, &lock, false)
+            .unwrap()
+            .processed,
+        2
+    );
+
+    // Exclude both files in dotler.toml (making them Orphaned) and modify OS locally.
+    let excluded_toml = format!(
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[app]\nos-nux = \"~/.config/app\"\nos-mac = \"~/.config/app\"\nos-win = \"~/.config/app\"\nos-bsd = \"~/.config/app\"\nfiles = \"\"\"\n!plain.conf\n!secret.env\n\"\"\"\n",
+        vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
+    );
+    let excluded_cfg = RepoConfig::parse(&excluded_toml).unwrap();
+    fs::write(
+        home_dir.join(".config/app/plain.conf"),
+        b"local-modified-plain\n",
+    )
+    .unwrap();
+    fs::write(
+        home_dir.join(".config/app/secret.env"),
+        b"local-modified-secret\n",
+    )
+    .unwrap();
+
+    let eng_excl = SyncEngine::new(
+        "main",
+        &repo_dir,
+        &excluded_cfg,
+        &state_db,
+        vec![],
+        OsInfo::detect(),
+        Some(&vkey),
+    )
+    .with_home_dir(&home_dir);
+
+    let excl_plans = eng_excl.plan(None, &lock).unwrap();
+    assert_eq!(excl_plans.len(), 2);
+    assert!(
+        excl_plans
+            .iter()
+            .all(|p| p.status == FileSyncStatus::Orphaned)
+    );
+
+    // `import` must skip orphaned entries and never write ciphertext to plaintext `repo/app/secret.env`.
+    let imp_rep = eng_excl.import_files(&excl_plans, &lock, false).unwrap();
+    assert_eq!(imp_rep.processed, 0);
+    assert_eq!(
+        fs::read(repo_dir.join("app/plain.conf")).unwrap(),
+        b"v1-plain\n"
+    );
+    assert!(!repo_dir.join("app/secret.env").exists());
+
+    // `export` must also skip orphaned entries without overwriting local files or raising conflicts.
+    let exp_rep = eng_excl
+        .export_files(&excl_plans, &lock, false, false)
+        .unwrap();
+    assert_eq!(exp_rep.processed, 0);
+    assert_eq!(
+        fs::read(home_dir.join(".config/app/plain.conf")).unwrap(),
+        b"local-modified-plain\n"
+    );
+    assert_eq!(
+        fs::read(home_dir.join(".config/app/secret.env")).unwrap(),
+        b"local-modified-secret\n"
+    );
+}

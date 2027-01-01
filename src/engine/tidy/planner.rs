@@ -71,6 +71,18 @@ pub(super) struct PlannedOrphanOp {
     pub(super) orphan_path: PathBuf,
 }
 
+pub(super) struct DeferredLedgerSync {
+    pub(super) os_target_str: String,
+    pub(super) owner_group: String,
+    pub(super) clean_rel: String,
+}
+
+pub(super) struct RepoTidyPlanOutput {
+    pub(super) repo_ops: Vec<PlannedRepoTidyOp>,
+    pub(super) pruned_repo_targets: HashSet<String>,
+    pub(super) deferred_ledger_syncs: Vec<DeferredLedgerSync>,
+}
+
 pub(super) struct RepoTidyPlanState<'a> {
     pub(super) engine: &'a SyncEngine<'a>,
     pub(super) group_filters: &'a [String],
@@ -79,6 +91,7 @@ pub(super) struct RepoTidyPlanState<'a> {
     pub(super) preview_entries: &'a mut Vec<PlanPreviewEntry>,
     pub(super) repo_ops: Vec<PlannedRepoTidyOp>,
     pub(super) pruned_repo_targets: HashSet<String>,
+    pub(super) deferred_ledger_syncs: Vec<DeferredLedgerSync>,
 }
 
 /// Scans repository groups to plan format conversions, hierarchical relocations, and deleted/excluded pruning.
@@ -88,7 +101,7 @@ pub(super) fn plan_repo_tidy_ops(
     synced_by_target: &HashMap<String, SyncedFileRecord>,
     dry_run: bool,
     preview_entries: &mut Vec<PlanPreviewEntry>,
-) -> Result<(Vec<PlannedRepoTidyOp>, HashSet<String>), EngineError> {
+) -> Result<RepoTidyPlanOutput, EngineError> {
     let mut state = RepoTidyPlanState {
         engine,
         group_filters,
@@ -97,6 +110,7 @@ pub(super) fn plan_repo_tidy_ops(
         preview_entries,
         repo_ops: Vec::new(),
         pruned_repo_targets: HashSet::new(),
+        deferred_ledger_syncs: Vec::new(),
     };
     let expected_vid = engine
         .repo_config
@@ -155,7 +169,11 @@ pub(super) fn plan_repo_tidy_ops(
         }
     }
 
-    Ok((state.repo_ops, state.pruned_repo_targets))
+    Ok(RepoTidyPlanOutput {
+        repo_ops: state.repo_ops,
+        pruned_repo_targets: state.pruned_repo_targets,
+        deferred_ledger_syncs: state.deferred_ledger_syncs,
+    })
 }
 
 pub(super) fn classify_repo_artifact(

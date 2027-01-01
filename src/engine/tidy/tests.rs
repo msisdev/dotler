@@ -373,3 +373,126 @@ fn tidy_purge_on_cwd_group_isolates_other_projects_and_prunes_empty_subdirs() {
             .is_none()
     );
 }
+
+#[test]
+fn tidy_cancellation_preserves_state_db_on_hierarchy_noop_reassignment() {
+    let env = TidyTestEnv::new();
+    let target_os = env.home_dir.join("notes/sleep/log.md");
+    let excluded_repo = env.repo_dir.join("notes/drop.md");
+    fs::create_dir_all(target_os.parent().unwrap()).unwrap();
+    fs::create_dir_all(env.repo_dir.join("notes/sleep")).unwrap();
+    fs::write(&target_os, b"sleep-log\n").unwrap();
+    fs::write(env.repo_dir.join("notes/sleep/log.md"), b"sleep-log\n").unwrap();
+    fs::write(&excluded_repo, b"drop-me\n").unwrap();
+
+    env.state_db
+        .upsert_synced_file(&SyncedFileRecord {
+            target_path: target_os.to_string_lossy().to_string(),
+            repo_label: "main".to_string(),
+            group_name: "notes".to_string(),
+            relative_path: "sleep/log.md".to_string(),
+            file_hash: "aa".to_string(),
+            updated_at: 10,
+        })
+        .unwrap();
+
+    // Add `[notes.sleep]` while `notes/sleep/log.md` is already in place (no-op file move)
+    // alongside a pending `RemoveExcluded` (`drop.md`) so confirmation is triggered.
+    let toml = "[notes]\nos-nux = \"~/notes\"\nos-mac = \"~/notes\"\nos-win = \"~/notes\"\nos-bsd = \"~/notes\"\nfiles = \"\"\n\n[notes.sleep]\nfiles = \"*\"\n";
+    let repo_cfg = RepoConfig::parse(toml).unwrap();
+    let engine = SyncEngine::new(
+        "main",
+        &env.repo_dir,
+        &repo_cfg,
+        &env.state_db,
+        vec![],
+        OsInfo::detect(),
+        None,
+    )
+    .with_home_dir(&env.home_dir);
+
+    let mut rej = RejectTidyObserver;
+    let rep = tidy_groups_with_observer(
+        &engine,
+        &[],
+        &env.lock,
+        TidyOrphanPolicy::KeepOnOs,
+        false,
+        &mut rej,
+    )
+    .unwrap();
+    assert_eq!(rep.removed_from_repo, 0);
+    assert!(excluded_repo.is_file());
+
+    // Declining confirmation must leave `state.db` completely unchanged.
+    let rec = env
+        .state_db
+        .get_synced_file(&target_os.to_string_lossy())
+        .unwrap()
+        .unwrap();
+    assert_eq!(rec.group_name, "notes");
+    assert_eq!(rec.relative_path, "sleep/log.md");
+}
+
+#[test]
+fn tidy_skip_encrypted_preserves_full_enc_orphans() {
+    let env = TidyTestEnv::new();
+    let pass = crate::crypto::SecretString::new("skip-fenc-orphan-pass".to_string());
+    let (vcfg, vkey, _) = crate::crypto::vault::init_vault(&pass).unwrap();
+
+    let sec_os = env.home_dir.join(".config/sec/api.key");
+    fs::create_dir_all(sec_os.parent().unwrap()).unwrap();
+    fs::create_dir_all(env.repo_dir.join("sec")).unwrap();
+    fs::write(&sec_os, b"secret-key\n").unwrap();
+
+    let (fname, fenc) = vkey.encrypt_full_file("api.key", b"secret-key\n").unwrap();
+    fs::write(env.repo_dir.join("sec").join(&fname), fenc.to_bytes()).unwrap();
+    env.state_db
+        .upsert_synced_file(&SyncedFileRecord {
+            target_path: sec_os.to_string_lossy().to_string(),
+            repo_label: "main".to_string(),
+            group_name: "sec".to_string(),
+            relative_path: "api.key".to_string(),
+            file_hash: "aa".to_string(),
+            updated_at: 10,
+        })
+        .unwrap();
+
+    // Remove the `enc=full` rule so `api.key` becomes an orphan while its `.dotler.fenc` remains.
+    let toml = format!(
+        "vault_id = \"{}\"\npassword_slot = \"{}\"\nrecovery_slot = \"{}\"\n\n[sec]\nos-nux = \"~/.config/sec\"\nos-mac = \"~/.config/sec\"\nos-win = \"~/.config/sec\"\nos-bsd = \"~/.config/sec\"\nfiles = \"\"\n",
+        vcfg.vault_id, vcfg.password_slot, vcfg.recovery_slot
+    );
+    let repo_cfg = RepoConfig::parse(&toml).unwrap();
+    let engine = SyncEngine::new(
+        "main",
+        &env.repo_dir,
+        &repo_cfg,
+        &env.state_db,
+        vec![],
+        OsInfo::detect(),
+        None,
+    )
+    .with_home_dir(&env.home_dir)
+    .with_skip_encrypted(true);
+
+    // Status plan marks it as encrypted/full-encrypted so `--skip-encrypted` filters it out.
+    let plans = engine.plan(None, &env.lock).unwrap();
+    assert_eq!(plans.len(), 1);
+    assert!(plans[0].is_encrypted);
+    assert!(plans[0].is_full_encrypted);
+
+    // `tidy --purge --skip-encrypted` must not delete the OS file or untrack the DB record.
+    let rep = engine
+        .tidy(None, &env.lock, TidyOrphanPolicy::PurgeFromOs, false)
+        .unwrap();
+    assert!(rep.removed_os_orphans.is_empty());
+    assert!(rep.untracked_kept_orphans.is_empty());
+    assert!(sec_os.is_file());
+    assert!(
+        env.state_db
+            .get_synced_file(&sec_os.to_string_lossy())
+            .unwrap()
+            .is_some()
+    );
+}

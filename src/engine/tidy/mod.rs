@@ -83,13 +83,16 @@ pub fn tidy_groups_with_observer(
         .collect();
 
     // 1. Scan repository groups for format reconciliation, hierarchical relocation, and deleted files
-    let (repo_ops, pruned_repo_targets) = plan_repo_tidy_ops(
+    let plan_output = plan_repo_tidy_ops(
         engine,
         group_filters,
         &synced_by_target,
         dry_run,
         &mut preview_entries,
     )?;
+    let repo_ops = plan_output.repo_ops;
+    let pruned_repo_targets = plan_output.pruned_repo_targets;
+    let deferred_ledger_syncs = plan_output.deferred_ledger_syncs;
 
     // 2. Plan orphan cleanup from `synced_files`
     let orphan_ops = plan_orphan_ops(
@@ -102,12 +105,36 @@ pub fn tidy_groups_with_observer(
         &mut preview_entries,
     )?;
 
+    let has_pending_file_ops = !repo_ops.is_empty() || !orphan_ops.is_empty();
     let approved = observer.confirm_plan(&preview_entries, dry_run)?;
     if dry_run {
         return Ok(summarize_tidy_dry_run(&repo_ops, orphan_ops, policy));
     }
     if !approved {
+        if !has_pending_file_ops {
+            for sync in &deferred_ledger_syncs {
+                sync_ledger_group_if_needed(
+                    engine,
+                    &synced_by_target,
+                    &sync.os_target_str,
+                    &sync.owner_group,
+                    &sync.clean_rel,
+                    false,
+                )?;
+            }
+        }
         return Ok(TidyReport::default());
+    }
+
+    for sync in &deferred_ledger_syncs {
+        sync_ledger_group_if_needed(
+            engine,
+            &synced_by_target,
+            &sync.os_target_str,
+            &sync.owner_group,
+            &sync.clean_rel,
+            false,
+        )?;
     }
 
     let mut report = TidyReport::default();

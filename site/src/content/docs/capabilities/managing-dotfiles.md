@@ -17,9 +17,9 @@ os-nux = "~/.config/nvim"
 os-mac = "~/.config/nvim"
 os-win = "~/AppData/Local/nvim"
 files = """
-init.lua
-lua/
-!lua/local_debug.lua
++ init.lua
++ lua/
+- lua/local_debug.lua
 """
 ```
 
@@ -37,7 +37,7 @@ Groups can start with `~` (home directory) or `.` (current working directory).
 ## Subfolders, home paths, and cleanup
 
 - **Subfolders (`[vault.work]`)**: Split a large directory into nested folders in your repo. Define the OS path once on the top group, and sub-groups derive their paths automatically.
-- **Portable home paths (`tpl`)**: Mark text files with `tpl` so home paths are saved as `{{ $HOME }}` in Git and turned back into the right home path on every machine.
+- **Portable home paths (`+t`)**: Mark text files with `+t` (or `+et` / `+eet`) so home paths are saved as `{{ $HOME }}` in Git and turned back into the right home path on every machine.
 - **Cleanup (`tidy`)**: When you change rules, move sub-groups, or stop tracking a file, `dotler tidy` updates the repo and cleans up old entries without deleting your OS files by default.
 
 See [`dotler.toml` Spec](/dotler/spec/dotler-toml/) for the full syntax.

@@ -54,5 +54,5 @@ Data files are created lazily on first write; `dotler.lock` is acquired per CLI 
 | `Conflict` | Both OS and repo differ from `state.db` and each other (or both exist with different hashes when untracked) |
 | `MissingLocally` | Previously tracked in `state.db` and absent on OS (whether present or absent in repo) |
 | `MissingInRepo` | Previously tracked in `state.db` and present on OS but absent in repo, or literal file rule missing on both sides |
-| `EncryptionMismatch` | Repo format does not match current `enc` / `enc=full` rule |
+| `EncryptionMismatch` | Repo format does not match current `+` / `+e` / `+ee` rule (or uses a legacy `.dotler.enc` / `.dotler.fenc` / `.enc` / `.fenc` suffix) |
 | `Orphaned` | Recorded in `state.db`, no longer matched by `dotler.toml` |

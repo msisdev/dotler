@@ -9,7 +9,7 @@ import { Steps } from '@astrojs/starlight/components';
 
 - **Broken links on atomic save**: Many editors and tools save files by writing a temporary file and renaming it, which replaces your symlink with a regular file.
 - **Runtime clutter in Git**: Symlinking a whole config directory pulls cache, lock, and log files straight into your Git repository.
-- **Encryption and templates**: A symlink points directly to a plaintext file on disk, so encrypted `.dotler.enc` / `.dotler.fenc` archives and `{{ $HOME }}` templates cannot live in the repository without an extra step.
+- **Encryption and templates**: A symlink points directly to a plaintext file on disk, so encrypted `.e.dotler` / `.ee.dotler` archives and `{{ $HOME }}` templates cannot live in the repository without an extra step.
 - **Windows permissions**: Creating symlinks on Windows requires Administrator privileges or Developer Mode.
 
 ## How to migrate

@@ -27,9 +27,9 @@ import { Steps } from '@astrojs/starlight/components';
    os-nux = "~"
    os-mac = "~"
    files = """
-   .zshrc
-   .gitconfig tpl
-   .netrc enc
+   +  .zshrc
+   +t .gitconfig
+   +e .netrc
    """
    ```
 
@@ -41,11 +41,11 @@ import { Steps } from '@astrojs/starlight/components';
    os-mac = "."
    os-win = "."
    files = """
-   .env enc
+   +e .env
    """
    ```
 
-   If any rule uses `enc` (`enc=cont`) or `enc=full`, initialize a vault once before importing:
+   If any rule uses `+e` / `+et` or `+ee` / `+eet`, initialize a vault once before importing:
 
    ```sh
    dotler vault init
@@ -53,11 +53,11 @@ import { Steps } from '@astrojs/starlight/components';
 
    Basic selection syntax (see [`dotler.toml` Spec](/dotler/spec/dotler-toml/) for full details):
 
-   - `<pattern>`: Plaintext file or directory.
-   - `<pattern> enc` (or `enc=cont`): Content-encrypted (`<rel_path>.dotler.enc`).
-   - `<pattern> enc=full`: Path + content encrypted (`<group>/<32-hex>.dotler.fenc`).
-   - `<pattern> tpl`: UTF-8 text with reversible `{{ $HOME }}` substitution.
-   - `!<pattern>`: Exclude matching files (later lines override earlier ones).
+   - `+ <pattern>`: Plaintext file or directory.
+   - `+t <pattern>`: UTF-8 text with reversible `{{ $HOME }}` substitution.
+   - `+e <pattern>` (or `+et` / `+te`): Content-encrypted (`<rel_path>.e.dotler`).
+   - `+ee <pattern>` (or `+eet` / `+tee`): Path + content encrypted (`<group>/<32-hex>.ee.dotler`).
+   - `- <pattern>`: Exclude matching files (later lines override earlier ones).
 
 3. **Validate and check status**
 
@@ -86,7 +86,7 @@ import { Steps } from '@astrojs/starlight/components';
 
 5. **Reconcile rules and clean up orphans (`tidy`)**
 
-   After changing `enc` / `enc=full` attributes, reorganizing `[<group>.<sub...>]` sub-groups, or removing files from `dotler.toml`, run:
+   After changing `+e` / `+ee` encryption modes, reorganizing `[<group>.<sub...>]` sub-groups, or removing files from `dotler.toml`, run:
 
    ```sh
    # Convert repository formats and untrack orphans (keeps OS files intact)

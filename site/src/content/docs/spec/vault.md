@@ -10,17 +10,17 @@ description: Specification for dotler encryption primitives, archive formats, ke
 | Symmetric cipher | `XChaCha20-Poly1305` (AEAD) |
 | Key derivation | `Argon2id` |
 | Master key | Random 256-bit `VaultKey` |
-| Content hash / filename token | `BLAKE3` (keyed `BLAKE3` + AAD for `enc=full`) |
+| Content hash / filename token | `BLAKE3` (keyed `BLAKE3` + AAD for `+ee`) |
 | Recovery phrase | 12-word BIP-39 mnemonic (single-use rotation on `vault recover`) |
 
 ## Encrypted file formats
 
 | Rule | Repo Path | Encrypted Data |
 | :--- | :--- | :--- |
-| `enc` / `enc=cont` | `<group>/<rel_path>.dotler.enc` | File contents |
-| `enc=full` | `<group>/<32-hex>.dotler.fenc` | Relative path + file contents (flattened at group root) |
+| `+e` / `+et` | `<group>/<rel_path>.e.dotler` | File contents |
+| `+ee` / `+eet` | `<group>/<32-hex>.ee.dotler` | Relative path + file contents (flattened at group root) |
 
-Legacy `.enc` / `.fenc` files matching `vault_id` migrate automatically on `dotler tidy`.
+Legacy `.dotler.enc` / `.dotler.fenc` (and `.enc` / `.fenc`) files matching `vault_id` migrate automatically to `.e.dotler` / `.ee.dotler` on `dotler tidy`.
 
 ## Passphrase lookup order
 

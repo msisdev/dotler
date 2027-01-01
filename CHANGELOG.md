@@ -12,7 +12,7 @@ Starting with `v1.0.0`, Semantic Versioning (`1.x`) guarantees backward compatib
 
 - CLI subcommands, flags, and process exit codes (`0`–`4`)
 - Repository manifest (`dotler.toml`), local configuration (`~/.config/dotler/config.toml`), and SQLite ledger (`~/.config/dotler/state.db`) schemas
-- Vault encryption formats (`.dotler.enc` content-encrypted and `.dotler.fenc` full-encrypted files, `vault_id`, `password_slot`, and `recovery_slot`)
+- Vault encryption formats (`.e.dotler` content-encrypted and `.ee.dotler` full-encrypted files, `vault_id`, `password_slot`, and `recovery_slot`)
 - `--json` output envelopes and `dotler mcp` JSON-RPC 2.0 tool schemas
 
 Internal Rust library modules exported from `src/lib.rs` are marked `#[doc(hidden)]` and are implementation details with no public API stability guarantees.
@@ -28,6 +28,8 @@ Internal Rust library modules exported from `src/lib.rs` are marked `#[doc(hidde
 4. **`dotler git install -p` / `--path` changed to a single path override**: `-p <PATH>` / `--path <PATH>` now accepts a single target directory path rather than repeatable multi-path overrides.
 5. **Consolidated `--json` `error_code` taxonomy**: Error payloads now emit canonical error codes (including `CONFIG_ERROR`, `CRYPTO_ERROR`, `CLI_ARGS_ERROR`, `LOCK_TIMEOUT`, `VAULT_LOCKED`, `VAULT_ID_MISMATCH`, `INVALID_SECRET`, `LOCAL_EDIT_CONFLICT`, `ENCRYPTION_MISMATCH`, `SECURITY_BLOCKED`, and `IO_ERROR`).
 6. **`--dry-run` rejected on mutating `init` and `vault` commands**: Passing `--dry-run` to `dotler init` or mutating `dotler vault` subcommands (`init`, `from`, `rotate`, `recover`) now fails with exit code `2` instead of being silently ignored.
+7. **2-column `files` rule prefix syntax in `dotler.toml`**: Replaced trailing attributes (`enc`, `enc=cont`, `enc=full`, `tpl`) and `!<pattern>` with explicit mode prefixes separated from the pattern by whitespace: `+`, `+t`, `+e`, `+et`/`+te`, `+ee`, `+eet`/`+tee`, and `-`. Legacy rule lines fail validation with migration hints.
+8. **Unified `.e.dotler` / `.ee.dotler` encrypted file extensions**: Content-encrypted files now use `<rel_path>.e.dotler` and full-encrypted files use `<32-hex>.ee.dotler` (1:1 with `+e` / `+ee`). Legacy `.dotler.enc` / `.dotler.fenc` and `.enc` / `.fenc` files migrate automatically via `dotler tidy`.
 
 ### Key Improvements & Hardening
 

@@ -7,25 +7,25 @@ You do not need a separate private repo just to store a few sensitive configs. `
 
 ## Mix plain and encrypted files in one repo
 
-Add `enc` or `enc=full` to any rule in `dotler.toml`:
+Prefix any rule with `+e` or `+ee` in `dotler.toml`:
 
 ```toml title="dotler.toml"
 [ssh]
 os-nux = "~/.ssh"
 os-mac = "~/.ssh"
 files = """
-* enc=full
-id_ed25519 enc=cont
-config tpl
-*.pub
-!known_hosts*
++ee *
++e  id_ed25519
++t  config
++   *.pub
+-   known_hosts*
 """
 ```
 
-- **`enc`**: Encrypts file contents while keeping the relative path readable in Git.
-- **`enc=full`**: Encrypts both the file path and contents so filenames and folder names stay hidden in the repo.
+- **`+e`**: Encrypts file contents (`.e.dotler`) while keeping the relative path readable in Git.
+- **`+ee`**: Encrypts both the file path and contents (`.ee.dotler`) so filenames and folder names stay hidden in the repo.
 - **Clean Git diffs**: Unchanged encrypted files are not re-encrypted on import.
-- **Rule changes**: Switching a file between plain, `enc`, and `enc=full` is converted in place by `dotler tidy`.
+- **Rule changes**: Switching a file between plain (`+`), `+e`, and `+ee` is converted in place by `dotler tidy`.
 
 ## No password prompt every time (or turn it off)
 

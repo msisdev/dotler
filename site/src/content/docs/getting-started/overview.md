@@ -17,12 +17,12 @@ os-nux = "~/.config/ghostty"
 os-mac = "~/.config/ghostty"
 os-win = "~/.config/ghostty"
 files = """
-*
-!*.log
++ *
+- *.log
 """
 ```
 
-- Select dotfiles in `./dotler.toml` using device/OS target paths and `.gitignore`-style rules.
+- Select dotfiles in `./dotler.toml` using device/OS target paths and 2-column prefix rules (`+` / `-` with `e` / `ee` / `t` modifiers).
 - `dotler import` copies dotfiles from your system into the dotler repository.
 - `dotler export` copies dotfiles from the repository back to your system as regular files (no symlinks).
 - `dotler status` and `dotler tidy` track file hashes in a local SQLite ledger (`~/.config/dotler/state.db`) to catch conflicts and clean up orphans.
@@ -41,15 +41,15 @@ os-nux = "~/.config/gh"
 os-mac = "~/.config/gh"
 os-win = "~/AppData/Roaming/GitHub CLI"
 files = """
-config.yml tpl
-hosts.yml enc
-tokens/* enc=full
++t  config.yml
++e  hosts.yml
++ee tokens/*
 """
 ```
 
 - Protect sensitive files with a passphrase and a 12-word recovery mnemonic (`XChaCha20-Poly1305` + `Argon2id`).
-- Mark rules with `enc` (content encryption, `.dotler.enc`) or `enc=full` (path + content encryption, `.dotler.fenc`).
-- Mark UTF-8 text files with `tpl` for reversible `{{ $HOME }}` home-path substitution across machines.
+- Mark rules with `+e` (content encryption, `.e.dotler`) or `+ee` (path + content encryption, `.ee.dotler`).
+- Mark UTF-8 text files with `+t` (or combine with `+et` / `+eet`) for reversible `{{ $HOME }}` home-path substitution across machines.
 - `dotler import` and `dotler export` encrypt and decrypt matching files automatically.
 
 See [Encrypting Files](/dotler/capabilities/encrypting-files/).

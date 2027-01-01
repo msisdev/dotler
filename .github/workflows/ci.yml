@@ -124,8 +124,8 @@ jobs:
           [demo]
           os-mac = "~/.config/dotler-ci-demo-$$"
           files = """
-          app.conf tpl
-          secret.txt enc=full
+          +t  app.conf
+          +ee secret.txt
           """
           EOF
             "$bin" import -y --json
@@ -185,7 +185,7 @@ jobs:
 
               Set-Content -Path (Join-Path $HomeDir ".config\demo\app.conf") -Value "home=$HomeDir/bin"
               Set-Content -Path (Join-Path $HomeDir ".config\demo\secret.txt") -Value "token=secret-win"
-              Add-Content -Path "dotler.toml" -Value "`n[demo]`nos-win = `"~/.config/demo`"`nfiles = `"`"`"`napp.conf tpl`nsecret.txt enc=full`n`"`"`"`n"
+              Add-Content -Path "dotler.toml" -Value "`n[demo]`nos-win = `"~/.config/demo`"`nfiles = `"`"`"`n+t app.conf`n+ee secret.txt`n`"`"`"`n"
               & $Bin import -y --json | Out-Null
               Remove-Item -Recurse -Force (Join-Path $HomeDir ".config\demo")
               & $Bin export -y --json | Out-Null

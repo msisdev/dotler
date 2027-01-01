@@ -57,19 +57,19 @@ Unknown `os-*` keys fail validation (exit code `2`).
 - Default: allowlist (unmatched files ignored).
 - Precedence: sequential line-by-line, last-match-wins.
 - Ignored lines: blank lines, `#` comments.
-- Attribute order: order-independent (`enc tpl` == `tpl enc`).
-- Exclusions (`!<pattern>`): trailing attributes forbidden.
+- Format: 2-column `<mode> <pattern>` separated by ASCII whitespace (spaces or tabs).
+- Modifier order on `+`: `t` may precede or follow `e`/`ee` (`+et` == `+te`, `+eet` == `+tee`).
+- Validation: 3+ `e` (`+eee`), split `e` (`+ete`), duplicate `t` (`+tt`), unknown modifier characters, or modifiers on `-` (`-e`, `-t`, `-ee`) fail with exit code `2`.
 
 | Syntax | Mode | Repo Path |
 | :--- | :--- | :--- |
-| `<pattern>` | Plaintext | `<group>/<rel_path>` |
-| `<pattern> enc` | Content encryption | `<group>/<rel_path>.dotler.enc` |
-| `<pattern> enc=cont` | Content encryption (alias) | `<group>/<rel_path>.dotler.enc` |
-| `<pattern> enc=full` | Path + content encryption | `<group>/<32-hex>.dotler.fenc` |
-| `<pattern> tpl` | UTF-8 `{{ $HOME }}` template | `<group>/<rel_path>` |
-| `<pattern> enc tpl` | Content encryption + template | `<group>/<rel_path>.dotler.enc` |
-| `<pattern> enc=full tpl` | Full encryption + template | `<group>/<32-hex>.dotler.fenc` |
-| `!<pattern>` | Exclude | *(none)* |
+| `+ <pattern>` | Plaintext | `<group>/<rel_path>` |
+| `+t <pattern>` | UTF-8 `{{ $HOME }}` template | `<group>/<rel_path>` |
+| `+e <pattern>` | Content encryption | `<group>/<rel_path>.e.dotler` |
+| `+et <pattern>` / `+te <pattern>` | Content encryption + template | `<group>/<rel_path>.e.dotler` |
+| `+ee <pattern>` | Path + content encryption | `<group>/<32-hex>.ee.dotler` |
+| `+eet <pattern>` / `+tee <pattern>` | Full encryption + template | `<group>/<32-hex>.ee.dotler` |
+| `- <pattern>` | Exclude | *(none)* |
 
 ### Glob patterns
 
@@ -82,7 +82,7 @@ Unknown `os-*` keys fail validation (exit code `2`).
 | `**/init.lua`, `themes/**` | Recursive globstar (`**` as standalone segment) |
 | `file[0-9].conf`, `k[!e]y.conf` | Character class / negated class |
 
-### `tpl` template rules
+### `+t` template rules
 
 - Input requirement: valid UTF-8, no NUL bytes.
 - `import`: OS home path (including Windows `\` / escaped variants) → `{{ $HOME }}`.
@@ -100,7 +100,7 @@ Violations exit with code `3`:
 
 Cross-group file collisions exit with code `2`:
 
-- Two groups cannot resolve to the same OS file without `!<pattern>` disambiguation.
+- Two groups cannot resolve to the same OS file without `- <pattern>` disambiguation.
 
 ## Example
 
@@ -115,19 +115,19 @@ laptop = "~"
 os-nux = "~"
 os-mac = "~"
 files = """
-.zshrc
-.gitconfig tpl
-.netrc enc
++  .zshrc
++t .gitconfig
++e .netrc
 """
 
 [ssh]
 os-nux = "~/.ssh"
 os-mac = "~/.ssh"
 files = """
-* enc=full
-config tpl
-*.pub
-!known_hosts*
++ee *
++t  config
++   *.pub
+-   known_hosts*
 """
 
 [secrets]
@@ -135,15 +135,15 @@ os-nux = "."
 os-mac = "."
 os-win = "."
 files = """
-.env enc
++e .env
 """
 
 [vault]
 os-nux = "./notes"
 os-mac = "./notes"
 os-win = "./notes"
-files = "* enc=full"
+files = "+ee *"
 
 [vault.work]
-files = "* enc=full"
+files = "+ee *"
 ```

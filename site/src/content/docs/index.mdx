@@ -95,9 +95,9 @@ os-nux = "~/.config/gh"
 os-mac = "~/.config/gh"
 os-win = "~/AppData/Roaming/GitHub CLI"
 files = """
-config.yml tpl
-hosts.yml enc
-tokens/* enc=full
++t  config.yml
++e  hosts.yml
++ee tokens/*
 """
 ```
 
@@ -116,8 +116,8 @@ dotler import
 ├── dotler.toml
 └── gh/
     ├── config.yml
-    ├── hosts.yml.dotler.enc
-    └── 8f3a19c2e4b07d61a5c9e02f4b8d137e.dotler.fenc
+    ├── hosts.yml.e.dotler
+    └── 8f3a19c2e4b07d61a5c9e02f4b8d137e.ee.dotler
 ```
 
 Run `dotler export` on another machine to decrypt files, expand `{{ $HOME }}`, and write regular files without symlinks.

@@ -352,3 +352,80 @@ fn test_e2e_vault_rotate_recovery_and_rotate_key_full_lifecycle() {
         b"PRIVATE_KEY=full_enc_secret\n"
     );
 }
+
+#[test]
+fn test_e2e_vault_rotate_key_fail_fast_preserves_manifests_and_encrypted_files() {
+    let sandbox = E2eSandbox::new();
+    let repo = sandbox.home_dir.join("repo-failfast");
+    fs::create_dir_all(&repo).unwrap();
+
+    let init_out = sandbox
+        .cmd()
+        .current_dir(&repo)
+        .args(["init", "--label", "failfast"])
+        .output()
+        .unwrap();
+    assert_eq!(init_out.status.code(), Some(0));
+
+    let sec_dir = sandbox.home_dir.join(".ffsecrets");
+    fs::create_dir_all(&sec_dir).unwrap();
+    fs::write(sec_dir.join("good.env"), b"GOOD=1\n").unwrap();
+    fs::write(sec_dir.join("bad.env"), b"BAD=1\n").unwrap();
+    fs::write(
+        repo.join("dotler.toml"),
+        "[sec]\nos-nux = \"~/.ffsecrets\"\nos-mac = \"~/.ffsecrets\"\nos-win = \"~/.ffsecrets\"\nfiles = \"* enc\"\n",
+    )
+    .unwrap();
+
+    let vinit = sandbox
+        .cmd()
+        .current_dir(&repo)
+        .env("DOTLER_PASSPHRASE", "orig_pass_123")
+        .args(["vault", "init", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(vinit.status.code(), Some(0));
+
+    let imp = sandbox
+        .cmd()
+        .current_dir(&repo)
+        .env("DOTLER_PASSPHRASE", "orig_pass_123")
+        .args(["import", "-y", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(imp.status.code(), Some(0));
+
+    // Tamper with bad.env.dotler.enc MAC tag
+    let bad_enc_path = repo.join("sec/bad.env.dotler.enc");
+    let mut bad_bytes = fs::read(&bad_enc_path).unwrap();
+    let last = bad_bytes.len() - 1;
+    bad_bytes[last] ^= 0xFF;
+    fs::write(&bad_enc_path, &bad_bytes).unwrap();
+
+    let manifest_before = fs::read_to_string(repo.join("dotler.toml")).unwrap();
+    let good_before = fs::read(repo.join("sec/good.env.dotler.enc")).unwrap();
+
+    let mut rot_child = sandbox
+        .cmd()
+        .current_dir(&repo)
+        .env("DOTLER_PASSPHRASE", "orig_pass_123")
+        .args(["vault", "rotate", "key", "--password-stdin", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    if let Some(mut stdin) = rot_child.stdin.take() {
+        writeln!(stdin, "new_pass_456").unwrap();
+    }
+    let rot_out = rot_child.wait_with_output().unwrap();
+    assert_ne!(rot_out.status.code(), Some(0));
+    assert_eq!(
+        fs::read_to_string(repo.join("dotler.toml")).unwrap(),
+        manifest_before
+    );
+    assert_eq!(
+        fs::read(repo.join("sec/good.env.dotler.enc")).unwrap(),
+        good_before
+    );
+}

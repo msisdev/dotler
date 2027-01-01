@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::config::StateError;
 use crate::config::repo::RepoConfig;
 use crate::config::state::write_file_safe;
 use crate::crypto::ExposeSecret;
@@ -15,7 +16,7 @@ use crate::crypto::vault::{
 use crate::engine::EngineError;
 
 use super::reports::PendingRekeyWrite;
-use super::targets::walk_group_files;
+use super::targets::try_walk_group_files;
 
 struct RekeyKeys<'a> {
     old_key: &'a VaultKey,
@@ -138,7 +139,7 @@ pub fn plan_repo_rekey_writes(
     let mut writes = Vec::new();
 
     for g_name in repo_cfg.groups.keys() {
-        for file_path in walk_group_files(repo_path, repo_cfg, g_name) {
+        for file_path in try_walk_group_files(repo_path, repo_cfg, g_name)? {
             let Some(fname) = file_path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -154,21 +155,134 @@ pub fn plan_repo_rekey_writes(
     Ok(writes)
 }
 
-/// Commits planned re-keying writes atomically and removes superseded paths.
-pub fn apply_rekey_writes(writes: Vec<PendingRekeyWrite>) -> Result<usize, EngineError> {
+fn rollback_rekey_commit(
+    created_new_files: &[PathBuf],
+    overwritten_files: &[(PathBuf, Vec<u8>)],
+    overwritten_manifests: &[(PathBuf, Vec<u8>)],
+) {
+    for (manifest_path, orig_bytes) in overwritten_manifests.iter().rev() {
+        let _ = write_file_safe(manifest_path, orig_bytes);
+    }
+    for (dest_path, orig_bytes) in overwritten_files.iter().rev() {
+        let _ = write_file_safe(dest_path, orig_bytes);
+    }
+    for new_path in created_new_files.iter().rev() {
+        let _ = fs::remove_file(new_path);
+    }
+}
+
+/// Commits planned re-keying writes and updated manifests in three rollback-safe phases:
+/// 1. Write non-colliding new files (such as newly derived `.dotler.fenc` paths) while preserving old files.
+/// 2. Snapshot and replace existing files (such as `.dotler.enc`) and `dotler.toml` manifests,
+///    rolling back all modified manifests/files and removing newly created files if any write fails.
+/// 3. Delete superseded old paths only after every file and manifest has been persisted.
+pub(super) fn commit_rekey_and_manifests_with_writer<F>(
+    writes: Vec<PendingRekeyWrite>,
+    manifests: Vec<(String, PathBuf, String)>,
+    mut write_fn: F,
+) -> Result<(usize, Vec<String>), EngineError>
+where
+    F: FnMut(&Path, &[u8]) -> Result<(), StateError>,
+{
     let rekeyed_count = writes.len();
     let written_paths: HashSet<PathBuf> = writes.iter().map(|w| w.dest_path.clone()).collect();
+
+    let mut new_only_writes = Vec::new();
+    let mut overwrite_writes = Vec::new();
     let mut stale_to_remove = Vec::new();
+
     for item in writes {
-        write_file_safe(&item.dest_path, &item.bytes)?;
-        if let Some(old_path) = item.stale_path
-            && !written_paths.contains(&old_path)
+        if let Some(ref old_path) = item.stale_path
+            && !written_paths.contains(old_path)
         {
-            stale_to_remove.push(old_path);
+            stale_to_remove.push(old_path.clone());
+        }
+        if item.stale_path.is_some() && !item.dest_path.exists() {
+            new_only_writes.push(item);
+        } else {
+            let orig_bytes = if item.dest_path.exists() {
+                Some(fs::read(&item.dest_path)?)
+            } else {
+                None
+            };
+            overwrite_writes.push((item, orig_bytes));
         }
     }
-    for old_path in stale_to_remove {
-        let _ = fs::remove_file(old_path);
+
+    let mut manifest_snapshots = Vec::with_capacity(manifests.len());
+    for (label, manifest_path, updated_manifest) in manifests {
+        let orig_bytes = fs::read(&manifest_path)?;
+        manifest_snapshots.push((label, manifest_path, updated_manifest, orig_bytes));
     }
+
+    let mut created_new_files = Vec::new();
+    let mut overwritten_files = Vec::new();
+    let mut overwritten_manifests = Vec::new();
+
+    // Phase 1: Non-destructive creation of newly derived encrypted files
+    for item in new_only_writes {
+        if let Err(err) = write_fn(&item.dest_path, &item.bytes) {
+            rollback_rekey_commit(
+                &created_new_files,
+                &overwritten_files,
+                &overwritten_manifests,
+            );
+            return Err(EngineError::State(err));
+        }
+        created_new_files.push(item.dest_path);
+    }
+
+    // Phase 2: Rollback-protected replacement of existing encrypted files and manifests
+    for (item, orig_bytes) in overwrite_writes {
+        if let Err(err) = write_fn(&item.dest_path, &item.bytes) {
+            rollback_rekey_commit(
+                &created_new_files,
+                &overwritten_files,
+                &overwritten_manifests,
+            );
+            return Err(EngineError::State(err));
+        }
+        match orig_bytes {
+            Some(bytes) => overwritten_files.push((item.dest_path, bytes)),
+            None => created_new_files.push(item.dest_path),
+        }
+    }
+
+    let mut rotated_repos = Vec::with_capacity(manifest_snapshots.len());
+    for (label, manifest_path, updated_manifest, orig_bytes) in manifest_snapshots {
+        if let Err(err) = write_fn(&manifest_path, updated_manifest.as_bytes()) {
+            rollback_rekey_commit(
+                &created_new_files,
+                &overwritten_files,
+                &overwritten_manifests,
+            );
+            return Err(EngineError::State(err));
+        }
+        overwritten_manifests.push((manifest_path, orig_bytes));
+        rotated_repos.push(label);
+    }
+
+    // Phase 3: Delete superseded old files only after all manifests have succeeded
+    for old_path in stale_to_remove {
+        match fs::remove_file(&old_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(EngineError::Io(e)),
+        }
+    }
+
+    Ok((rekeyed_count, rotated_repos))
+}
+
+pub(super) fn commit_rekey_and_manifests(
+    writes: Vec<PendingRekeyWrite>,
+    manifests: Vec<(String, PathBuf, String)>,
+) -> Result<(usize, Vec<String>), EngineError> {
+    commit_rekey_and_manifests_with_writer(writes, manifests, write_file_safe)
+}
+
+/// Commits planned re-keying writes atomically with rollback on error and removes superseded paths.
+pub fn apply_rekey_writes(writes: Vec<PendingRekeyWrite>) -> Result<usize, EngineError> {
+    let (rekeyed_count, _) = commit_rekey_and_manifests(writes, Vec::new())?;
     Ok(rekeyed_count)
 }

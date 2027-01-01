@@ -41,13 +41,11 @@ pub(super) fn should_update_default_keyring_slot(
     }
 }
 
-/// Lazily walks all regular files directly owned by `group_name`, pruning subdirectories
-/// delegated to descendant sub-groups.
-pub(super) fn walk_group_files(
+fn walk_group_files_iter(
     repo_path: &Path,
     repo_cfg: &RepoConfig,
     group_name: &str,
-) -> impl Iterator<Item = PathBuf> {
+) -> impl Iterator<Item = std::io::Result<PathBuf>> {
     let group_dir = crate::config::repo::group_repo_dir(repo_path, group_name);
     let delegated = repo_cfg.descendant_subpaths(group_name);
     let exists = group_dir.is_dir();
@@ -67,12 +65,36 @@ pub(super) fn walk_group_files(
                         )
                     })
                 })
-                .filter_map(|e| e.ok())
-                .filter(|e| e.file_type().is_file())
-                .map(|e| e.path().to_path_buf())
+                .filter_map(|res| match res {
+                    Ok(entry) if entry.file_type().is_file() => {
+                        Some(Ok(entry.path().to_path_buf()))
+                    }
+                    Ok(_) => None,
+                    Err(err) => Some(Err(err)),
+                })
         })
         .into_iter()
         .flatten()
+}
+
+/// Walks all regular files directly owned by `group_name`, pruning subdirectories
+/// delegated to descendant sub-groups and propagating filesystem walk errors.
+pub(super) fn try_walk_group_files(
+    repo_path: &Path,
+    repo_cfg: &RepoConfig,
+    group_name: &str,
+) -> std::io::Result<Vec<PathBuf>> {
+    walk_group_files_iter(repo_path, repo_cfg, group_name).collect()
+}
+
+/// Lazily walks all regular files directly owned by `group_name`, pruning subdirectories
+/// delegated to descendant sub-groups (best-effort for read-only inspection).
+pub(super) fn walk_group_files(
+    repo_path: &Path,
+    repo_cfg: &RepoConfig,
+    group_name: &str,
+) -> impl Iterator<Item = PathBuf> {
+    walk_group_files_iter(repo_path, repo_cfg, group_name).filter_map(Result::ok)
 }
 
 fn canonical_or_raw(path: &Path) -> PathBuf {

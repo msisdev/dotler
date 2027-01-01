@@ -5,13 +5,12 @@ use std::path::PathBuf;
 
 use crate::config::local::LocalConfig;
 use crate::config::repo::{VaultConfig, update_vault_manifest_section};
-use crate::config::state::write_file_safe;
 use crate::crypto::SecretString;
 use crate::crypto::keyring::OsKeyring;
 use crate::crypto::vault::{VaultKey, VaultSlot, init_vault};
 use crate::engine::EngineError;
 
-use super::rekey::{apply_rekey_writes, plan_repo_rekey_writes};
+use super::rekey::{commit_rekey_and_manifests, plan_repo_rekey_writes};
 use super::reports::{PendingRekeyWrite, VaultRotateKeyReport};
 use super::targets::{
     VaultIdTargetRepo, collect_repos_sharing_vault_id, normalize_hint,
@@ -138,13 +137,8 @@ pub fn rotate_vault_key(
         &resolved_override_hint,
     )?;
 
-    let rekeyed_files = apply_rekey_writes(plan.rekey_writes)?;
-
-    let mut rotated_repos = Vec::with_capacity(plan.pending_manifests.len());
-    for (label, manifest_path, updated_manifest) in plan.pending_manifests {
-        write_file_safe(&manifest_path, updated_manifest.as_bytes())?;
-        rotated_repos.push(label);
-    }
+    let (rekeyed_files, rotated_repos) =
+        commit_rekey_and_manifests(plan.rekey_writes, plan.pending_manifests)?;
 
     let keyring_updated = if local_cfg.use_keyring {
         sync_keyring_after_key_rotation(

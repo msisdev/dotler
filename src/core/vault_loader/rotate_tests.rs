@@ -539,3 +539,137 @@ fn test_rotate_reports_redact_new_mnemonic_in_debug_output() {
     assert!(key_debug.contains("[REDACTED]"));
     assert!(!key_debug.contains("alpha beta"));
 }
+
+#[test]
+fn test_commit_rekey_and_manifests_rolls_back_on_manifest_write_failure() {
+    use super::rekey::{commit_rekey_and_manifests_with_writer, plan_repo_rekey_writes};
+    use crate::config::StateError;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_a = tmp.path().join("repo_a");
+    let repo_b = tmp.path().join("repo_b");
+    fs::create_dir_all(repo_a.join("sec")).unwrap();
+    fs::create_dir_all(repo_b.join("sec")).unwrap();
+
+    let old_pass = SecretString::new("rollback-old-pass-111".to_string());
+    let new_pass = SecretString::new("rollback-new-pass-222".to_string());
+    let (old_vcfg, old_vkey, _) = init_vault(&old_pass).unwrap();
+    let (new_vcfg, new_vkey, _) = init_vault(&new_pass).unwrap();
+
+    let enc_orig_bytes = old_vkey.encrypt_file(b"payload-enc-a").unwrap().to_bytes();
+    let (old_fenc_name, old_fenc) = old_vkey
+        .encrypt_full_file("nested/client.key", b"payload-fenc-b")
+        .unwrap();
+    let fenc_orig_bytes = old_fenc.to_bytes();
+
+    let enc_path = repo_a.join("sec/token.dotler.enc");
+    let old_fenc_path = repo_b.join("sec").join(&old_fenc_name);
+    let new_fenc_name = new_vkey.derive_full_enc_filename("nested/client.key");
+    let new_fenc_path = repo_b.join("sec").join(&new_fenc_name);
+
+    write_file_safe(&enc_path, &enc_orig_bytes).unwrap();
+    write_file_safe(&old_fenc_path, &fenc_orig_bytes).unwrap();
+    write_vault_manifest(&repo_a, &old_vcfg, Some("sec"));
+    write_vault_manifest(&repo_b, &old_vcfg, Some("sec"));
+
+    let manifest_a = repo_a.join("dotler.toml");
+    let manifest_b = repo_b.join("dotler.toml");
+    let manifest_a_orig = fs::read_to_string(&manifest_a).unwrap();
+    let manifest_b_orig = fs::read_to_string(&manifest_b).unwrap();
+
+    let cfg_a = RepoConfig::load(&manifest_a).unwrap();
+    let cfg_b = RepoConfig::load(&manifest_b).unwrap();
+
+    let mut writes = plan_repo_rekey_writes(&repo_a, &cfg_a, &old_vkey, &new_vkey).unwrap();
+    writes.extend(plan_repo_rekey_writes(&repo_b, &cfg_b, &old_vkey, &new_vkey).unwrap());
+    assert_eq!(writes.len(), 2);
+
+    let updated_a =
+        crate::config::repo::update_vault_manifest_section(&manifest_a_orig, &old_vcfg, &new_vcfg);
+    let updated_b =
+        crate::config::repo::update_vault_manifest_section(&manifest_b_orig, &old_vcfg, &new_vcfg);
+    let manifests = vec![
+        ("a".to_string(), manifest_a.clone(), updated_a),
+        ("b".to_string(), manifest_b.clone(), updated_b),
+    ];
+
+    // Inject failure on repo_b manifest AFTER new .dotler.fenc, overwritten .dotler.enc,
+    // and repo_a manifest have already been written to disk.
+    let fail_target = manifest_b.clone();
+    let err = commit_rekey_and_manifests_with_writer(writes, manifests, |path, bytes| {
+        if path == fail_target {
+            Err(StateError::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "simulated manifest write failure",
+            )))
+        } else {
+            write_file_safe(path, bytes)
+        }
+    })
+    .expect_err("simulated manifest failure must abort commit");
+    assert!(matches!(err, crate::engine::EngineError::State(_)));
+
+    // Both manifests, .dotler.enc, and original .dotler.fenc must be fully rolled back,
+    // and the newly created .dotler.fenc must be deleted.
+    assert_eq!(fs::read_to_string(&manifest_a).unwrap(), manifest_a_orig);
+    assert_eq!(fs::read_to_string(&manifest_b).unwrap(), manifest_b_orig);
+    assert_eq!(fs::read(&enc_path).unwrap(), enc_orig_bytes);
+    assert_eq!(fs::read(&old_fenc_path).unwrap(), fenc_orig_bytes);
+    assert!(
+        !new_fenc_path.exists(),
+        "newly created .dotler.fenc must be removed on rollback"
+    );
+
+    // Original key still decrypts both files cleanly
+    let dec_a = old_vkey
+        .decrypt_file(&EncryptedFile::from_bytes(&fs::read(&enc_path).unwrap()).unwrap())
+        .unwrap();
+    assert_eq!(dec_a.expose_secret().as_slice(), b"payload-enc-a");
+    let (dec_rel, dec_b) = old_vkey
+        .decrypt_full_file(
+            &old_fenc_name,
+            &FullEncryptedFile::from_bytes(&fs::read(&old_fenc_path).unwrap()).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(dec_rel, "nested/client.key");
+    assert_eq!(dec_b.expose_secret().as_slice(), b"payload-fenc-b");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_plan_repo_rekey_writes_propagates_unreadable_dir_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::rekey::plan_repo_rekey_writes;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let locked_sub = repo.join("sec/unreadable");
+    fs::create_dir_all(&locked_sub).unwrap();
+
+    let old_pass = SecretString::new("walk-old-pass-111".to_string());
+    let new_pass = SecretString::new("walk-new-pass-222".to_string());
+    let (old_vcfg, old_vkey, _) = init_vault(&old_pass).unwrap();
+    let (_, new_vkey, _) = init_vault(&new_pass).unwrap();
+
+    write_file_safe(
+        &locked_sub.join("secret.dotler.enc"),
+        &old_vkey.encrypt_file(b"hidden").unwrap().to_bytes(),
+    )
+    .unwrap();
+    write_vault_manifest(&repo, &old_vcfg, Some("sec"));
+    let cfg = RepoConfig::load(&repo.join("dotler.toml")).unwrap();
+
+    fs::set_permissions(&locked_sub, fs::Permissions::from_mode(0o000)).unwrap();
+    // Skip assertion when running as root (CAP_DAC_OVERRIDE bypasses 0o000)
+    let can_still_read = fs::read_dir(&locked_sub).is_ok();
+    let res = plan_repo_rekey_writes(&repo, &cfg, &old_vkey, &new_vkey);
+    fs::set_permissions(&locked_sub, fs::Permissions::from_mode(0o700)).unwrap();
+
+    if !can_still_read {
+        assert!(
+            res.is_err(),
+            "plan_repo_rekey_writes must propagate WalkDir permission errors instead of skipping"
+        );
+    }
+}

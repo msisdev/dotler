@@ -71,10 +71,10 @@ impl InstallMethod {
             InstallMethod::Nix => Some("nix profile upgrade dotler"),
             InstallMethod::Cargo => Some("cargo install dotler"),
             InstallMethod::Pacman => Some("yay -Syu dotler-bin"),
-            InstallMethod::Dnf => Some(
-                "sudo dnf upgrade https://github.com/msisdev/dotler/releases/latest/download/dotler-x86_64.rpm",
-            ),
-            InstallMethod::Apt | InstallMethod::Apk | InstallMethod::SystemPackage => {
+            InstallMethod::Apt
+            | InstallMethod::Dnf
+            | InstallMethod::Apk
+            | InstallMethod::SystemPackage => {
                 Some("curl -fsSL https://msisdev.github.io/dotler/install.sh | sh")
             }
         }

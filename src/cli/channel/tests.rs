@@ -90,6 +90,10 @@ fn test_detect_install_method_across_package_managers_and_homebrew_receipt() {
         InstallMethod::Dnf
     );
     assert_eq!(
+        InstallMethod::Dnf.upgrade_command(),
+        Some("curl -fsSL https://msisdev.github.io/dotler/install.sh | sh")
+    );
+    assert_eq!(
         detect_install_method(Path::new("/usr/bin/dotler"), &dummy_os("alpine")),
         InstallMethod::Apk
     );

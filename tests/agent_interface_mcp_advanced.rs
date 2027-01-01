@@ -462,3 +462,66 @@ literal.key enc=full
     drop(stdin);
     let _ = child.wait();
 }
+
+#[test]
+fn test_mcp_ping_and_null_arguments_over_stdio() {
+    let sandbox = AgentTestSandbox::new();
+    let mut child = sandbox.spawn_mcp();
+    let mut stdin = child.stdin.take().expect("Child stdin unavailable");
+    let mut reader = BufReader::new(child.stdout.take().expect("Child stdout unavailable"));
+
+    // 1. MCP ping request with id must return an empty result object
+    let ping_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping"
+    });
+    writeln!(stdin, "{}", serde_json::to_string(&ping_req).unwrap()).unwrap();
+    stdin.flush().unwrap();
+
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .expect("Failed to read ping response");
+    let ping_resp: Value = serde_json::from_str(&line).expect("Valid JSON-RPC ping response");
+    assert_eq!(ping_resp["jsonrpc"], "2.0");
+    assert_eq!(ping_resp["id"], 1);
+    assert_eq!(ping_resp["result"], json!({}));
+    assert!(ping_resp.get("error").is_none());
+
+    // 2. tools/call with explicit `"arguments": null` must normalize to `{}` and succeed
+    let null_resp = call_mcp_tool(&mut stdin, &mut reader, 2, "dotler_briefing", Value::Null);
+    assert_eq!(null_resp["jsonrpc"], "2.0");
+    assert_eq!(null_resp["id"], 2);
+    assert_eq!(null_resp["result"]["isError"], false);
+    let null_text = null_resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("Briefing text content");
+    assert!(null_text.contains("Dotler Agent Briefing"));
+
+    // 3. Verify identical output when `"arguments"` is omitted completely
+    let omitted_req = json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+            "name": "dotler_briefing"
+        }
+    });
+    writeln!(stdin, "{}", serde_json::to_string(&omitted_req).unwrap()).unwrap();
+    stdin.flush().unwrap();
+
+    line.clear();
+    reader
+        .read_line(&mut line)
+        .expect("Failed to read omitted-arguments response");
+    let omitted_resp: Value =
+        serde_json::from_str(&line).expect("Valid JSON-RPC omitted-arguments response");
+    assert_eq!(omitted_resp["jsonrpc"], "2.0");
+    assert_eq!(omitted_resp["id"], 3);
+    assert_eq!(omitted_resp["result"], null_resp["result"]);
+
+    drop(stdin);
+    let status = child.wait().expect("Failed to wait on dotler mcp child");
+    assert!(status.success(), "dotler mcp must exit cleanly on EOF");
+}

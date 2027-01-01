@@ -435,3 +435,36 @@ files = "sec.txt enc"
         stderr.contains("Encryption mismatch") || stderr.contains("conflicts with encryption rule")
     );
 }
+
+#[test]
+fn test_e2e_init_dry_run_rejected_with_exit_code_2_and_zero_mutation() {
+    let sandbox = E2eSandbox::new();
+    let manifest_path = sandbox.repo_dir.join("dotler.toml");
+    let config_path = sandbox.dotler_dir.join("config.toml");
+
+    let out = sandbox
+        .cmd()
+        .args(["init", "--label", "main", "--dry-run"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("--dry-run"),
+        "expected --dry-run hint in stderr: {stderr}"
+    );
+    assert!(!manifest_path.exists());
+    assert!(!config_path.exists());
+
+    let json_out = sandbox
+        .cmd()
+        .args(["init", "--label", "main", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(json_out.status.code(), Some(2));
+    let err_json: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(err_json["ok"], false);
+    assert_eq!(err_json["location"], "--dry-run");
+    assert!(!manifest_path.exists());
+    assert!(!config_path.exists());
+}

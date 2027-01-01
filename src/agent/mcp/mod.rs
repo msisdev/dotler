@@ -162,11 +162,16 @@ pub(super) fn handle_raw_line(line: &str) -> Option<McpResponse> {
                 }
             }),
         )),
+        "ping" => Some(McpResponse::ok(id, json!({}))),
         "tools/list" => Some(McpResponse::ok(id, json!({ "tools": list_tools() }))),
         "tools/call" => {
             let params = req.params.unwrap_or(Value::Null);
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+            let arguments = params
+                .get("arguments")
+                .filter(|v| !v.is_null())
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             Some(execute_tool_with_lock(id, tool_name, arguments))
         }
         unknown => Some(McpResponse::err(

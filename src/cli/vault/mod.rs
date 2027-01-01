@@ -37,6 +37,24 @@ pub(crate) fn handle_vault<W: Write>(
     stdout: &mut W,
     _lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
+    if cli.dry_run && !matches!(cmd, VaultCommand::Ls(_)) {
+        let sub = match cmd {
+            VaultCommand::Init(_) => "vault init",
+            VaultCommand::From { .. } => "vault from",
+            VaultCommand::Rotate { .. } => "vault rotate",
+            VaultCommand::Recover(_) => "vault recover",
+            VaultCommand::Ls(_) => unreachable!(),
+        };
+        return Err(EngineError::Config(
+            crate::config::ConfigError::UnknownField {
+                field: "--dry-run".to_string(),
+                hint: format!(
+                    "--dry-run is not supported for 'dotler {sub}'. Omit '--dry-run' to execute this vault operation."
+                ),
+            },
+        ));
+    }
+
     let local_cfg_res = get_local_config(expand_tilde(LOCAL_CONFIG_FILE));
     if let VaultCommand::Ls(_) = cmd {
         let local_cfg = match local_cfg_res.get() {

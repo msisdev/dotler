@@ -3,7 +3,10 @@ use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
-use super::install::{TempFileGuard, format_powershell_expand_archive_cmd};
+use super::install::{
+    TempFileGuard, format_powershell_expand_archive_cmd, validate_archive_entries,
+    validate_tar_verbose_listing,
+};
 use super::*;
 
 #[test]
@@ -220,4 +223,70 @@ fn test_compare_semver_and_no_downgrade_when_local_is_newer() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn test_validate_archive_entries_rejects_traversal_and_absolute_paths() {
+    assert!(validate_archive_entries("dotler\nREADME.md\nLICENSE\n").is_ok());
+    assert!(validate_archive_entries("./dotler\n").is_ok());
+    assert!(validate_archive_entries("dotler.exe\n").is_ok());
+
+    assert!(validate_archive_entries("../evil\n").is_err());
+    assert!(validate_archive_entries("sub/../../escape\n").is_err());
+    assert!(validate_archive_entries("/etc/passwd\n").is_err());
+    assert!(validate_archive_entries("\\Windows\\System32\\cmd.exe\n").is_err());
+    assert!(validate_archive_entries("C:\\Windows\\evil.exe\n").is_err());
+    assert!(validate_archive_entries("dotler\0evil\n").is_err());
+}
+
+#[test]
+fn test_validate_tar_verbose_listing_rejects_symlinks_and_special_files() {
+    assert!(
+        validate_tar_verbose_listing(
+            "-rwxr-xr-x 0/0 1234 2026-01-01 00:00 dotler\ndrwxr-xr-x 0/0 0 2026-01-01 00:00 ./\n"
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_tar_verbose_listing("lrwxrwxrwx 0/0 0 2026-01-01 00:00 dotler -> /etc/passwd\n")
+            .is_err()
+    );
+    assert!(
+        validate_tar_verbose_listing(
+            "hrw-r--r-- 0/0 0 2026-01-01 00:00 dotler link to /etc/passwd\n"
+        )
+        .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_extract_binary_from_archive_rejects_symlink_binary() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let staging = tmp.path().join("staging");
+    let extract_dir = tmp.path().join("extract");
+    fs::create_dir_all(&staging).unwrap();
+    fs::create_dir_all(&extract_dir).unwrap();
+
+    let decoy = tmp.path().join("decoy");
+    fs::write(&decoy, b"not-a-binary").unwrap();
+    symlink(&decoy, staging.join("dotler")).unwrap();
+
+    let archive_path = tmp.path().join("symlink-dotler.tar.gz");
+    let status = Command::new("tar")
+        .args([
+            "-C",
+            &staging.to_string_lossy(),
+            "-czf",
+            &archive_path.to_string_lossy(),
+            "dotler",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    assert!(extract_binary_from_archive(&archive_path, "tar.gz", &extract_dir).is_err());
+    assert!(fs::symlink_metadata(extract_dir.join("dotler")).is_err());
 }

@@ -75,6 +75,15 @@ fn handle_init<W: Write>(
     stdout: &mut W,
     lock: &DotlerLockGuard,
 ) -> Result<i32, EngineError> {
+    if cli.dry_run {
+        return Err(EngineError::Config(
+            crate::config::ConfigError::UnknownField {
+                field: "--dry-run".to_string(),
+                hint: "--dry-run is not supported for 'dotler init'. Omit '--dry-run' to initialize the repository."
+                    .to_string(),
+            },
+        ));
+    }
     let mut ctx = build_core_context(cli, is_interactive);
     let repo_dir = match &args.repo_path {
         Some(p) => p.clone(),

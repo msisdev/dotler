@@ -147,3 +147,52 @@ fn test_mcp_git_ls_error_includes_hint() {
         "dotler_git_ls error must include Hint:, got: {err}"
     );
 }
+
+#[test]
+fn test_mcp_ping_request_returns_empty_result() {
+    let req = json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "ping"
+    });
+    let resp =
+        handle_raw_line(&req.to_string()).expect("ping request with id must return a response");
+    assert_eq!(resp.jsonrpc, "2.0");
+    assert_eq!(resp.id, json!(7));
+    assert!(resp.error.is_none());
+    assert_eq!(resp.result, Some(json!({})));
+}
+
+#[test]
+fn test_mcp_tools_call_null_arguments_matches_omitted_arguments() {
+    let _keyring_guard = crate::crypto::keyring::MockKeyringGuard::new();
+    let null_args_req = json!({
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "tools/call",
+        "params": {
+            "name": "dotler_briefing",
+            "arguments": null
+        }
+    });
+    let omitted_args_req = json!({
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "tools/call",
+        "params": {
+            "name": "dotler_briefing"
+        }
+    });
+
+    let null_resp = handle_raw_line(&null_args_req.to_string())
+        .expect("tools/call with null arguments must respond");
+    let omitted_resp = handle_raw_line(&omitted_args_req.to_string())
+        .expect("tools/call with omitted arguments must respond");
+
+    assert!(null_resp.error.is_none());
+    assert!(omitted_resp.error.is_none());
+    let null_result = null_resp.result.expect("null arguments result");
+    let omitted_result = omitted_resp.result.expect("omitted arguments result");
+    assert_eq!(null_result["isError"], false);
+    assert_eq!(null_result, omitted_result);
+}

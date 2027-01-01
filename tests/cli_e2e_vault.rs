@@ -472,3 +472,75 @@ fn test_e2e_vault_hint_and_use_keyring_optout() {
     let from_json: Value = serde_json::from_slice(&from_out.stdout).unwrap();
     assert_eq!(from_json["data"]["rekeyed_files"], 1);
 }
+
+#[test]
+fn test_e2e_vault_mutating_dry_run_rejected_while_ls_succeeds() {
+    let sandbox = E2eSandbox::new();
+
+    let init_out = sandbox
+        .cmd()
+        .args(["init", "--label", "main", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(init_out.status.code(), Some(0));
+
+    // Read-only `vault ls --dry-run` remains a clean no-op
+    let ls_out = sandbox
+        .cmd()
+        .args(["vault", "ls", "--dry-run"])
+        .output()
+        .unwrap();
+    assert_eq!(ls_out.status.code(), Some(0));
+
+    let ls_json_out = sandbox
+        .cmd()
+        .args(["vault", "ls", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(ls_json_out.status.code(), Some(0));
+
+    let manifest_path = sandbox.repo_dir.join("dotler.toml");
+    let manifest_before = fs::read_to_string(&manifest_path).unwrap();
+
+    for args in [
+        vec!["vault", "init", "--dry-run"],
+        vec!["vault", "from", "file", "main", "--dry-run"],
+        vec!["vault", "rotate", "password", "--dry-run"],
+        vec!["vault", "rotate", "recovery", "--dry-run"],
+        vec!["vault", "rotate", "key", "--dry-run"],
+        vec![
+            "vault",
+            "recover",
+            "--mnemonic",
+            "a b c d e f g h i j k l",
+            "--dry-run",
+        ],
+    ] {
+        let out = sandbox
+            .cmd()
+            .env("DOTLER_PASSPHRASE", "should_not_mutate_123")
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit code 2 for {args:?}, stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let json_err_out = sandbox
+        .cmd()
+        .env("DOTLER_PASSPHRASE", "should_not_mutate_123")
+        .args(["vault", "init", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(json_err_out.status.code(), Some(2));
+    let err_json: Value = serde_json::from_slice(&json_err_out.stdout).unwrap();
+    assert_eq!(err_json["ok"], false);
+    assert_eq!(err_json["location"], "--dry-run");
+
+    let manifest_after = fs::read_to_string(&manifest_path).unwrap();
+    assert_eq!(manifest_before, manifest_after);
+}

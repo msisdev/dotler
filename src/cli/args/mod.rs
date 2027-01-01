@@ -85,7 +85,7 @@ pub enum Command {
     /// Export files from dotfile repository to OS
     Export(ExportArgs),
 
-    /// Format conversion (foo <-> foo.dotler.enc / <token>.dotler.fenc) and orphan cleanup
+    /// Format conversion (`foo` <-> `foo.dotler.enc` / `<token>.dotler.fenc`) and orphan cleanup
     Tidy(TidyArgs),
 
     /// Manage repository encryption vault slots and OS keyring readiness
@@ -136,7 +136,7 @@ pub struct UpdateArgs {
     #[arg(long, help = "Check for updates without replacing the executable")]
     pub check: bool,
 
-    #[arg(long, help = "Target release version or tag (e.g. v0.2.0)")]
+    #[arg(long, help = "Target release version or tag (e.g. v1.0.0)")]
     pub version: Option<String>,
 
     #[arg(

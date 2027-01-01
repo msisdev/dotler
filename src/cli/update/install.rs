@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::cli::channel::update_err;
 use crate::engine::EngineError;
@@ -10,9 +10,72 @@ use crate::engine::EngineError;
 fn run_cmd_success(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
+}
+
+fn run_cmd_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+pub(super) fn validate_archive_entries(listing: &str) -> Result<(), EngineError> {
+    for raw_line in listing.lines() {
+        let entry = raw_line.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry.contains('\0') {
+            return Err(update_err(
+                "Release archive contains a path with a NUL byte.",
+            ));
+        }
+        let norm = entry.replace('\\', "/");
+        if norm.starts_with('/') {
+            return Err(update_err(format!(
+                "Refusing to extract absolute path '{entry}' from release archive."
+            )));
+        }
+        let bytes = norm.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return Err(update_err(format!(
+                "Refusing to extract drive-qualified path '{entry}' from release archive."
+            )));
+        }
+        if norm.split('/').any(|part| part == "..") {
+            return Err(update_err(format!(
+                "Refusing to extract path traversal entry '{entry}' from release archive."
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_tar_verbose_listing(listing: &str) -> Result<(), EngineError> {
+    for raw_line in listing.lines() {
+        let line = raw_line.trim_start();
+        if line.is_empty() {
+            continue;
+        }
+        if matches!(line.as_bytes()[0], b'l' | b'h' | b'c' | b'b' | b'p') {
+            return Err(update_err(format!(
+                "Refusing to extract symlink or special file entry from release archive: '{line}'."
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn powershell_single_quote_escape(value: &str) -> String {
@@ -37,10 +100,21 @@ pub(super) fn extract_binary_from_archive(
     let dest = extract_dir.to_string_lossy();
 
     if archive_ext == "tar.gz" {
+        let listing = run_cmd_stdout("tar", &["-tzf", &arch])
+            .ok_or_else(|| update_err("Failed to inspect '.tar.gz' release archive with 'tar'."))?;
+        validate_archive_entries(&listing)?;
+        if let Some(verbose) = run_cmd_stdout("tar", &["-tvzf", &arch]) {
+            validate_tar_verbose_listing(&verbose)?;
+        }
         if !run_cmd_success("tar", &["-xzf", &arch, "-C", &dest]) {
             return Err(update_err("Archive extraction with 'tar -xzf' failed."));
         }
     } else if archive_ext == "zip" {
+        if let Some(listing) = run_cmd_stdout("tar", &["-tf", &arch])
+            .or_else(|| run_cmd_stdout("unzip", &["-Z1", &arch]))
+        {
+            validate_archive_entries(&listing)?;
+        }
         let ps_cmd = format_powershell_expand_archive_cmd(archive_path, extract_dir);
         let extracted = run_cmd_success("tar", &["-xf", &arch, "-C", &dest])
             || run_cmd_success("unzip", &["-q", &arch, "-d", &dest])
@@ -56,8 +130,14 @@ pub(super) fn extract_binary_from_archive(
 
     for bin_name in ["dotler", "dotler.exe"] {
         let candidate = extract_dir.join(bin_name);
-        if candidate.is_file() {
-            return Ok(candidate);
+        match fs::symlink_metadata(&candidate) {
+            Ok(meta) if meta.file_type().is_file() => return Ok(candidate),
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(update_err(format!(
+                    "Refusing to install symlinked binary '{bin_name}' from release archive."
+                )));
+            }
+            _ => {}
         }
     }
     Err(update_err(

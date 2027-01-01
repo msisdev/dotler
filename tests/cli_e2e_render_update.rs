@@ -445,6 +445,33 @@ fn test_e2e_self_update_and_package_manager_delegation() {
         update_stdout.contains("☀️ Update done. (v"),
         "stdout: {update_stdout}"
     );
+    assert!(
+        update_out.stderr.is_empty(),
+        "stderr must remain clean during archive extraction: {}",
+        String::from_utf8_lossy(&update_out.stderr)
+    );
+    assert_eq!(fs::read(&standalone_exe).unwrap(), new_binary_payload);
+
+    // 2b. Standalone JSON update emits a single pure JSON envelope with silent extraction stdio
+    fs::write(&standalone_exe, b"old-standalone-binary-json").unwrap();
+    let update_json_out = sandbox
+        .cmd()
+        .env("DOTLER_RELEASE_BASE_URL", &release_base_url)
+        .env("DOTLER_UPDATE_EXE_PATH", &standalone_exe)
+        .env("DOTLER_LIBC", "musl")
+        .args(["update", "-y", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(update_json_out.status.code(), Some(0));
+    assert!(
+        update_json_out.stderr.is_empty(),
+        "stderr must remain empty in --json update: {}",
+        String::from_utf8_lossy(&update_json_out.stderr)
+    );
+    let update_json: Value = serde_json::from_slice(&update_json_out.stdout)
+        .expect("update --json stdout must be a single valid JSON envelope");
+    assert_eq!(update_json["ok"], true);
+    assert_eq!(update_json["data"]["status"], "updated");
     assert_eq!(fs::read(&standalone_exe).unwrap(), new_binary_payload);
 
     // 3. Tampered checksum is rejected and preserves existing binary

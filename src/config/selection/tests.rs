@@ -242,3 +242,60 @@ fn test_malformed_glob_syntax_rejected_fail_fast() {
         );
     }
 }
+
+#[test]
+fn test_trailing_and_nested_double_star_globs_match_recursively() {
+    // Direct GlobPattern coverage for **, dir/**, a/**/b, **/foo/**
+    let all = GlobPattern::new("**").unwrap();
+    assert!(all.matches("init.lua"));
+    assert!(all.matches("a/b/c.toml"));
+
+    let themes = GlobPattern::new("themes/**").unwrap();
+    assert!(themes.matches("themes/a.toml"));
+    assert!(themes.matches("themes/dark/b.toml"));
+    assert!(themes.matches("themes/dark/deep/c.toml"));
+    assert!(!themes.matches("themes_other/a.toml"));
+    assert!(!themes.matches("other/themes/a.toml"));
+
+    let mid = GlobPattern::new("a/**/b").unwrap();
+    assert!(mid.matches("a/b"));
+    assert!(mid.matches("a/x/b"));
+    assert!(mid.matches("a/x/y/b"));
+    assert!(!mid.matches("a/xb"));
+
+    let wrapped = GlobPattern::new("**/foo/**").unwrap();
+    assert!(wrapped.matches("foo/a.txt"));
+    assert!(wrapped.matches("x/y/foo/bar/baz.txt"));
+    assert!(!wrapped.matches("x/myfoo/bar.txt"));
+    assert!(!wrapped.matches("x/foo_bar/baz.txt"));
+
+    // Regression: `*\nsecrets/** enc` must encrypt direct children and nested files (never plaintext)
+    let rules = parse_selection_rules("*\nsecrets/** enc\nthemes/**\n").unwrap();
+    assert_eq!(
+        evaluate_selection(&rules, "secrets/token"),
+        Some(SelectionMode::EncryptedInclude)
+    );
+    assert_eq!(
+        evaluate_selection(&rules, "secrets/sub/key"),
+        Some(SelectionMode::EncryptedInclude)
+    );
+    assert_eq!(
+        evaluate_selection(&rules, "public/readme.md"),
+        Some(SelectionMode::PlaintextInclude)
+    );
+    assert!(rules_have_effective_encryption(&rules));
+
+    let themes_only = parse_selection_rules("themes/**").unwrap();
+    assert_eq!(
+        evaluate_selection(&themes_only, "themes/a.toml"),
+        Some(SelectionMode::PlaintextInclude)
+    );
+    assert_eq!(
+        evaluate_selection(&themes_only, "themes/dark/b.toml"),
+        Some(SelectionMode::PlaintextInclude)
+    );
+    assert_eq!(
+        evaluate_selection(&themes_only, "themes_other/a.toml"),
+        None
+    );
+}

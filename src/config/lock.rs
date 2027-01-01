@@ -69,7 +69,7 @@ impl Drop for DotlerLockGuard {
     }
 }
 
-/// Creates a lazy [`Resource`] for `~/.config/dotler/dotler.lock`.
+/// Creates a lazy [`crate::config::Resource`] for `~/.config/dotler/dotler.lock`.
 ///
 /// - `.get()` acquires an exclusive kernel file lock with a 5000ms timeout and 50ms poll interval on first access.
 /// - `.set()` is a no-op since [`DotlerLockGuard`] releases its lock automatically on [`Drop`].

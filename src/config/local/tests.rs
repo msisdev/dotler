@@ -313,3 +313,48 @@ fn test_resolve_home_for_config_path_and_candidate_repos() {
             .any(|(label, path)| label == "a" && path == &repo_a)
     );
 }
+
+#[test]
+fn test_resolve_repo_path_from_dir_uses_collision_free_label_for_unregistered_cwd() {
+    let dir = tempdir().expect("tempdir");
+    let registered_dir = dir.path().join("registered/dotfiles");
+    let unregistered_a = dir.path().join("tmp_a/dotfiles");
+    let unregistered_b = dir.path().join("tmp_b/dotfiles");
+    for d in [&registered_dir, &unregistered_a, &unregistered_b] {
+        fs::create_dir_all(d).unwrap();
+        fs::write(
+            d.join("dotler.toml"),
+            "[shell]\nos-nux = \"~\"\nfiles = \".bashrc\"\n",
+        )
+        .unwrap();
+    }
+
+    let mut cfg = LocalConfig {
+        default_repo: Some("dotfiles".to_string()),
+        ..Default::default()
+    };
+    cfg.repos.insert(
+        "dotfiles".to_string(),
+        registered_dir.to_string_lossy().to_string(),
+    );
+
+    // Registered repo still resolves to its configured label
+    let (reg_label, reg_path) =
+        resolve_repo_path_from_dir(&cfg, None, Some(&registered_dir)).unwrap();
+    assert_eq!(reg_label, "dotfiles");
+    assert_eq!(reg_path, registered_dir);
+
+    // Unregistered repo with colliding basename gets deterministic `unregistered:<16-hex>` label
+    let (unreg_label_a1, unreg_path_a) =
+        resolve_repo_path_from_dir(&cfg, None, Some(&unregistered_a)).unwrap();
+    let (unreg_label_a2, _) =
+        resolve_repo_path_from_dir(&cfg, None, Some(&unregistered_a)).unwrap();
+    let (unreg_label_b, _) = resolve_repo_path_from_dir(&cfg, None, Some(&unregistered_b)).unwrap();
+
+    assert_eq!(unreg_path_a, unregistered_a);
+    assert_eq!(unreg_label_a1, unreg_label_a2);
+    assert!(unreg_label_a1.starts_with("unregistered:"));
+    assert_eq!(unreg_label_a1.len(), "unregistered:".len() + 16);
+    assert_ne!(unreg_label_a1, "dotfiles");
+    assert_ne!(unreg_label_a1, unreg_label_b);
+}

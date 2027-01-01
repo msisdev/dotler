@@ -217,7 +217,7 @@ impl LocalConfig {
     }
 }
 
-/// Creates a lazy [`Resource`] for `~/.config/dotler/config.toml` (or a custom path).
+/// Creates a lazy [`crate::config::Resource`] for `~/.config/dotler/config.toml` (or a custom path).
 pub fn get_local_config(path: PathBuf) -> crate::config::Resource<LocalConfig, ConfigError> {
     let load_path = path.clone();
     let save_path = path;

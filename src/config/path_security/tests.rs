@@ -54,14 +54,26 @@ fn test_path_security_checks() {
 fn test_path_security_checks_protects_internal_paths() {
     assert!(validate_path_security("~/.config/dotler").is_err());
     assert!(validate_path_security("~/.config/dotler/state.db").is_err());
+    assert!(validate_path_security("~/./.config/dotler").is_err());
+    assert!(validate_path_security("~/.config/./dotler").is_err());
+    assert!(validate_path_security("~//.config//dotler/state.db").is_err());
+    assert!(validate_path_security("~/.Config/Dotler").is_err());
+    assert!(validate_path_security("~/.CONFIG/DOTLER/config.toml").is_err());
     assert!(validate_path_security("./.config/dotler").is_err());
     assert!(validate_path_security("./.config/dotler/state.db").is_err());
     assert!(validate_path_security("././.config/dotler").is_err());
+    assert!(validate_path_security("./.config/./dotler").is_err());
+    assert!(validate_path_security("./.config//dotler").is_err());
+    assert!(validate_path_security("./.Config/Dotler").is_err());
     assert!(validate_path_security("~/.git").is_err());
     assert!(validate_path_security("~/.git/hooks").is_err());
+    assert!(validate_path_security("~/.GIT").is_err());
+    assert!(validate_path_security("~/.Git/hooks").is_err());
     assert!(validate_path_security("./.git").is_err());
     assert!(validate_path_security("./.git/hooks").is_err());
+    assert!(validate_path_security("./.GIT/config").is_err());
     assert!(validate_path_security("./sub/.git").is_err());
+    assert!(validate_path_security("./sub/.Git").is_err());
 
     // Allowed dotfiles that contain git as substring
     assert!(validate_path_security("~/.gitconfig").is_ok());
@@ -135,9 +147,17 @@ fn test_validate_repo_target_disjointness() {
     assert!(validate_repo_target_disjointness(&repo_dir, groups, &repo_dir.join("config")).is_ok());
     assert!(validate_repo_target_disjointness(&repo_dir, groups, &repo_dir.join(".env")).is_ok());
 
-    // `dotler.toml` and `<repo>/<group>/...` overlaps are blocked.
+    // `dotler.toml` (case-insensitively) and `<repo>/<group>/...` overlaps are blocked.
     assert!(matches!(
         validate_repo_target_disjointness(&repo_dir, groups, &repo_dir.join("dotler.toml")),
+        Err(ConfigError::HardBlockedPath { .. })
+    ));
+    assert!(matches!(
+        validate_repo_target_disjointness(&repo_dir, groups, &repo_dir.join("DOTLER.TOML")),
+        Err(ConfigError::HardBlockedPath { .. })
+    ));
+    assert!(matches!(
+        validate_repo_target_disjointness(&repo_dir, groups, &repo_dir.join("./dotler.toml")),
         Err(ConfigError::HardBlockedPath { .. })
     ));
     assert!(matches!(
@@ -146,6 +166,11 @@ fn test_validate_repo_target_disjointness() {
     ));
     assert!(matches!(
         validate_repo_target_disjointness(&repo_dir, groups, &repo_dir.join("secrets/api.key")),
+        Err(ConfigError::HardBlockedPath { .. })
+    ));
+    #[cfg(any(target_os = "macos", windows))]
+    assert!(matches!(
+        validate_repo_target_disjointness(&repo_dir, groups, &repo_dir.join("SECRETS/api.key")),
         Err(ConfigError::HardBlockedPath { .. })
     ));
 }
@@ -160,12 +185,36 @@ fn test_rule_pattern_security_checks() {
     assert!(validate_rule_pattern("%USER%/file").is_err());
     assert!(validate_rule_pattern("folder\\file").is_err());
     assert!(validate_rule_pattern(".config/dotler").is_err());
+    assert!(validate_rule_pattern(".config/./dotler").is_err());
+    assert!(validate_rule_pattern(".config//dotler").is_err());
+    assert!(validate_rule_pattern(".Config/Dotler/state.db").is_err());
     assert!(validate_rule_pattern(".git").is_err());
     assert!(validate_rule_pattern(".git/hooks").is_err());
+    assert!(validate_rule_pattern(".GIT/hooks").is_err());
 
     assert!(validate_rule_pattern(".gitconfig").is_ok());
     assert!(validate_rule_pattern("custom.conf").is_ok());
     assert!(validate_rule_pattern("*.conf").is_ok());
+}
+
+#[test]
+fn test_runtime_fs_guard_blocks_case_insensitive_dotler_and_git_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home_dir = tmp.path().join("home");
+    fs::create_dir_all(&home_dir).unwrap();
+
+    assert!(matches!(
+        validate_os_target_path(&home_dir.join(".Config/Dotler/state.db"), &home_dir),
+        Err(ConfigError::HardBlockedPath { .. })
+    ));
+    assert!(matches!(
+        validate_os_target_path(&home_dir.join(".GIT/config"), &home_dir),
+        Err(ConfigError::HardBlockedPath { .. })
+    ));
+    assert!(matches!(
+        validate_os_dir_path(&home_dir.join(".Config/Dotler"), &home_dir),
+        Err(ConfigError::HardBlockedPath { .. })
+    ));
 }
 
 #[test]

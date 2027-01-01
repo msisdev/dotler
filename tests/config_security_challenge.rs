@@ -455,3 +455,48 @@ os-nux = "."
         .expect_err("cwd == home_dir collision on .env must be detected");
     assert!(matches!(err, ConfigError::CrossGroupFileCollision { .. }));
 }
+
+#[test]
+fn test_hard_block_lexical_normalization_and_case_insensitive_bypass_rejected() {
+    for bypass_path in [
+        "~/./.config/dotler",
+        "~/.config/./dotler",
+        "~//.config//dotler/state.db",
+        "~/.Config/Dotler",
+        "~/.CONFIG/DOTLER/config.toml",
+        "./.config/./dotler",
+        "./.config//dotler",
+        "./.Config/Dotler",
+        "~/.GIT",
+        "~/.Git/hooks",
+        "./.GIT/config",
+    ] {
+        let err = validate_path_security(bypass_path)
+            .expect_err(&format!("bypass path '{bypass_path}' must be blocked"));
+        assert!(matches!(err, ConfigError::HardBlockedPath { .. }));
+        assert_eq!(err.exit_code(), 3);
+    }
+
+    for manifest in [
+        "[evil]\nos-nux = \"~\"\nfiles = \".config//dotler/state.db\"\n",
+        "[evil]\nos-nux = \"~/.config\"\nfiles = \"./dotler/config.toml\"\n",
+        "[evil]\nos-nux = \"~/.Config\"\nfiles = \"Dotler/state.db\"\n",
+        "[evil]\nos-nux = \"~\"\nfiles = \".GIT/hooks/pre-commit\"\n",
+    ] {
+        let err = RepoConfig::parse(manifest).expect_err("bypass manifest must fail");
+        assert!(matches!(err, ConfigError::HardBlockedPath { .. }));
+        assert_eq!(err.exit_code(), 3);
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_dir = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let err = dotler::config::repo::validate_repo_target_disjointness(
+        &repo_dir,
+        ["app"],
+        &repo_dir.join("DOTLER.TOML"),
+    )
+    .expect_err("case-variant DOTLER.TOML must be blocked");
+    assert!(matches!(err, ConfigError::HardBlockedPath { .. }));
+    assert_eq!(err.exit_code(), 3);
+}

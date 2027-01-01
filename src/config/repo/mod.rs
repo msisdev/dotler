@@ -255,7 +255,7 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     })
 }
 
-/// Creates a lazy [`Resource`] for `<repo>/dotler.toml`.
+/// Creates a lazy [`crate::config::Resource`] for `<repo>/dotler.toml`.
 pub fn get_repo_config(manifest_path: PathBuf) -> crate::config::Resource<RepoConfig, ConfigError> {
     let load_path = manifest_path.clone();
     let save_path = manifest_path;

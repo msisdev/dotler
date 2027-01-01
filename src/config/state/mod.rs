@@ -92,12 +92,22 @@ impl StateDb {
             fs::create_dir_all(parent)?;
         }
 
+        #[cfg(unix)]
+        if !path.exists() {
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path);
+        }
+
         let conn = Connection::open(path)?;
 
         conn.execute_batch(&format!(
-            "PRAGMA journal_mode = {SQLITE_JOURNAL_MODE};\n\
-             PRAGMA synchronous = {SQLITE_SYNCHRONOUS};\n\
-             PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS};"
+            "PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS};\n\
+             PRAGMA journal_mode = {SQLITE_JOURNAL_MODE};\n\
+             PRAGMA synchronous = {SQLITE_SYNCHRONOUS};"
         ))?;
 
         let current_version: u32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
@@ -118,6 +128,9 @@ impl StateDb {
         } else {
             conn.execute_batch(SCHEMA_V1_DDL)?;
         }
+
+        #[cfg(unix)]
+        tighten_sqlite_permissions(path);
 
         Ok(conn)
     }
@@ -156,7 +169,22 @@ impl StateDb {
     }
 }
 
-/// Creates a lazy [`Resource`] for `~/.config/dotler/state.db` (or a custom path).
+#[cfg(unix)]
+fn tighten_sqlite_permissions(db_path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::Permissions::from_mode(0o600);
+    let _ = fs::set_permissions(db_path, mode.clone());
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = db_path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let sidecar_path = PathBuf::from(sidecar);
+        if sidecar_path.exists() {
+            let _ = fs::set_permissions(&sidecar_path, mode.clone());
+        }
+    }
+}
+
+/// Creates a lazy [`crate::config::Resource`] for `~/.config/dotler/state.db` (or a custom path).
 pub fn get_state_db(db_path: PathBuf) -> crate::config::Resource<StateDb, StateError> {
     crate::config::Resource::new(move || StateDb::open(&db_path), |_| Ok(()))
 }

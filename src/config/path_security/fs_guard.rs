@@ -12,6 +12,52 @@ fn hard_blocked_path(path: &Path, reason: impl Into<String>) -> ConfigError {
     }
 }
 
+fn os_str_eq_ignore_ascii_case(a: &std::ffi::OsStr, b: &str) -> bool {
+    a.to_str().is_some_and(|s| s.eq_ignore_ascii_case(b))
+}
+
+fn path_has_git_component(path: &Path) -> bool {
+    path.components()
+        .any(|c| os_str_eq_ignore_ascii_case(c.as_os_str(), ".git"))
+}
+
+fn path_starts_with_ignore_ascii_case(path: &Path, prefix: &Path) -> bool {
+    let mut p_iter = path.components();
+    for pref_comp in prefix.components() {
+        let Some(p_comp) = p_iter.next() else {
+            return false;
+        };
+        let matched = match (p_comp.as_os_str().to_str(), pref_comp.as_os_str().to_str()) {
+            (Some(ps), Some(rs)) => ps.eq_ignore_ascii_case(rs),
+            _ => p_comp == pref_comp,
+        };
+        if !matched {
+            return false;
+        }
+    }
+    true
+}
+
+fn path_eq_ignore_ascii_case(a: &Path, b: &Path) -> bool {
+    let mut a_iter = a.components();
+    let mut b_iter = b.components();
+    loop {
+        match (a_iter.next(), b_iter.next()) {
+            (None, None) => return true,
+            (Some(ac), Some(bc)) => {
+                let matched = match (ac.as_os_str().to_str(), bc.as_os_str().to_str()) {
+                    (Some(as_), Some(bs)) => as_.eq_ignore_ascii_case(bs),
+                    _ => ac == bc,
+                };
+                if !matched {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// Rejects any symbolic link (file, directory, or broken link) inside a repository directory.
 pub fn validate_dir_no_symlinks(dir: &Path) -> Result<(), ConfigError> {
     if is_symlink(dir) {
@@ -29,7 +75,9 @@ pub fn validate_dir_no_symlinks(dir: &Path) -> Result<(), ConfigError> {
             Err(_) => continue,
         };
         let p = entry.path();
-        if p.components().any(|c| c.as_os_str() == ".git") {
+        if let Ok(rel) = p.strip_prefix(dir)
+            && path_has_git_component(rel)
+        {
             continue;
         }
         if entry.file_type().is_symlink() || is_symlink(p) {
@@ -58,14 +106,14 @@ fn check_within_boundary_and_unprotected(
             ),
         ));
     }
-    if resolved_path == canonical_dotler_dir || resolved_path.starts_with(canonical_dotler_dir) {
+    if path_starts_with_ignore_ascii_case(resolved_path, canonical_dotler_dir) {
         return Err(hard_blocked_path(
             original_path,
             "path target cannot point inside ~/.config/dotler",
         ));
     }
     if let Ok(rel) = resolved_path.strip_prefix(canonical_boundary)
-        && rel.components().any(|c| c.as_os_str() == ".git")
+        && path_has_git_component(rel)
     {
         return Err(hard_blocked_path(
             original_path,
@@ -85,18 +133,13 @@ fn resolve_boundary_and_dotler(
         fs::canonicalize(home_dir).unwrap_or_else(|_| resolve_with_existing_ancestors(home_dir));
     let canonical_dotler_dir = canonical_home.join(".config").join("dotler");
 
-    if canonical_boundary == canonical_dotler_dir
-        || canonical_boundary.starts_with(&canonical_dotler_dir)
-    {
+    if path_starts_with_ignore_ascii_case(&canonical_boundary, &canonical_dotler_dir) {
         return Err(hard_blocked_path(
             boundary_dir,
             "boundary directory cannot point inside ~/.config/dotler",
         ));
     }
-    if canonical_boundary
-        .components()
-        .any(|c| c.as_os_str() == ".git")
-    {
+    if path_has_git_component(&canonical_boundary) {
         return Err(hard_blocked_path(
             boundary_dir,
             "boundary directory cannot point inside a .git directory",
@@ -259,7 +302,7 @@ pub fn validate_repo_target_disjointness<'a>(
     let resolved_target = resolve_with_existing_ancestors(target_path);
 
     let manifest_path = canon_repo.join("dotler.toml");
-    if resolved_target == manifest_path {
+    if path_eq_ignore_ascii_case(&resolved_target, &manifest_path) {
         return Err(hard_blocked_path(
             target_path,
             "target path cannot overwrite repository manifest 'dotler.toml'",
@@ -268,7 +311,12 @@ pub fn validate_repo_target_disjointness<'a>(
 
     for group_name in group_names {
         let group_storage = crate::config::repo::group_repo_dir(&canon_repo, group_name);
-        if resolved_target == group_storage || resolved_target.starts_with(&group_storage) {
+        let overlaps = if cfg!(any(target_os = "macos", windows)) {
+            path_starts_with_ignore_ascii_case(&resolved_target, &group_storage)
+        } else {
+            resolved_target == group_storage || resolved_target.starts_with(&group_storage)
+        };
+        if overlaps {
             return Err(hard_blocked_path(
                 target_path,
                 format!(

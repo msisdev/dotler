@@ -245,3 +245,55 @@ fn test_find_orphaned_synced_files() {
         .unwrap();
     assert_eq!(orphaned, vec!["/home/user/orphaned.txt".to_string()]);
 }
+
+#[cfg(unix)]
+#[test]
+fn test_state_db_enforces_0600_permissions_and_busy_timeout() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("state.db");
+    let db = StateDb::open(&db_path).expect("open");
+    db.upsert_synced_file(&synced_rec(
+        "/home/user/.ssh/config",
+        "main",
+        "ssh",
+        "config",
+        "h1",
+    ))
+    .expect("upsert");
+
+    let mode = fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        mode, 0o600,
+        "newly created state.db must have 0o600 permissions"
+    );
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = db_path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let sidecar_path = PathBuf::from(sidecar);
+        if sidecar_path.exists() {
+            let smode = fs::metadata(&sidecar_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(smode, 0o600, "SQLite sidecar {suffix} must have 0o600 mode");
+        }
+    }
+
+    {
+        let guard = db.conn.lock().unwrap();
+        let conn = guard.as_ref().expect("conn initialized");
+        let busy_timeout: i64 = conn
+            .query_row("PRAGMA busy_timeout;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(busy_timeout, SQLITE_BUSY_TIMEOUT_MS as i64);
+    }
+    drop(db);
+
+    // Pre-existing permissive 0o644 state.db must be tightened to 0o600 on reopen
+    fs::set_permissions(&db_path, fs::Permissions::from_mode(0o644)).unwrap();
+    let _reopened = StateDb::open(&db_path).expect("reopen");
+    let tightened_mode = fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        tightened_mode, 0o600,
+        "reopened state.db must be tightened to 0o600"
+    );
+}

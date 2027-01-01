@@ -165,10 +165,9 @@ pub fn resolve_repo_path_from_dir(
         }) {
             return Ok((reg_label.clone(), repo_dir));
         }
-        let label = repo_dir
-            .file_name()
-            .map(|f| f.to_string_lossy().to_string())
-            .unwrap_or_else(|| "default".to_string());
+        let canonical_str = canon_repo.to_string_lossy();
+        let digest = blake3::hash(canonical_str.as_bytes()).to_hex();
+        let label = format!("unregistered:{}", &digest[..16]);
         return Ok((label, repo_dir));
     }
 

@@ -49,6 +49,22 @@ pub fn is_cwd_group_path(path: &str) -> bool {
     path == "." || path.starts_with("./")
 }
 
+fn normalized_relative_segments(raw: &str) -> Vec<&str> {
+    raw.split('/')
+        .filter(|seg| !seg.is_empty() && *seg != ".")
+        .collect()
+}
+
+fn is_dotler_config_segments(segments: &[&str]) -> bool {
+    segments.len() >= 2
+        && segments[0].eq_ignore_ascii_case(".config")
+        && segments[1].eq_ignore_ascii_case("dotler")
+}
+
+fn has_git_segment(segments: &[&str]) -> bool {
+    segments.iter().any(|seg| seg.eq_ignore_ascii_case(".git"))
+}
+
 pub fn validate_path_security(path: &str) -> Result<(), ConfigError> {
     if !is_home_group_path(path) && !is_cwd_group_path(path) {
         return Err(hard_blocked(
@@ -59,32 +75,23 @@ pub fn validate_path_security(path: &str) -> Result<(), ConfigError> {
 
     validate_forbidden_syntax(path)?;
 
-    let trimmed = path.trim_end_matches('/');
+    let rel_part = if let Some(rest) = path.strip_prefix('~') {
+        rest
+    } else {
+        path.strip_prefix('.').unwrap_or(path)
+    };
+    let segments = normalized_relative_segments(rel_part);
 
-    if trimmed == "~/.config/dotler" || trimmed.starts_with("~/.config/dotler/") {
-        return Err(hard_blocked(
-            path,
-            "path cannot point inside ~/.config/dotler",
-        ));
+    if is_dotler_config_segments(&segments) {
+        let reason = if is_home_group_path(path) {
+            "path cannot point inside ~/.config/dotler"
+        } else {
+            "path cannot point inside .config/dotler"
+        };
+        return Err(hard_blocked(path, reason));
     }
 
-    if is_cwd_group_path(path) {
-        let mut rel = trimmed
-            .strip_prefix('.')
-            .unwrap_or(trimmed)
-            .trim_start_matches('/');
-        while let Some(rest) = rel.strip_prefix("./") {
-            rel = rest.trim_start_matches('/');
-        }
-        if rel == ".config/dotler" || rel.starts_with(".config/dotler/") {
-            return Err(hard_blocked(
-                path,
-                "path cannot point inside .config/dotler",
-            ));
-        }
-    }
-
-    if trimmed.split('/').any(|segment| segment == ".git") {
+    if has_git_segment(&segments) {
         return Err(hard_blocked(path, "path cannot target .git directories"));
     }
 
@@ -105,20 +112,20 @@ pub fn validate_rule_pattern(pattern: &str) -> Result<(), ConfigError> {
 
     validate_forbidden_syntax(pattern)?;
 
-    let trimmed = pattern.trim_start_matches("./").trim_end_matches('/');
+    let segments = normalized_relative_segments(pattern);
 
-    if trimmed.is_empty() || trimmed == "." {
+    if segments.is_empty() {
         return Err(hard_blocked(pattern, "selection pattern cannot be empty"));
     }
 
-    if trimmed == ".config/dotler" || trimmed.starts_with(".config/dotler/") {
+    if is_dotler_config_segments(&segments) {
         return Err(hard_blocked(
             pattern,
             "selection pattern cannot target internal dotler configuration directory ('~/.config/dotler')",
         ));
     }
 
-    if trimmed.split('/').any(|segment| segment == ".git") {
+    if has_git_segment(&segments) {
         return Err(hard_blocked(
             pattern,
             "selection pattern cannot target .git directories",

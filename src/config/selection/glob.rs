@@ -47,14 +47,18 @@ impl GlobPattern {
                         if start == 0 || is_path_sep(chars[start - 1]) {
                             if i < chars.len() && is_path_sep(chars[i]) {
                                 i += 1;
-                            } else if i != chars.len() {
+                                if !matches!(tokens.last(), Some(GlobToken::AnyRecursiveSequence)) {
+                                    tokens.push(GlobToken::AnyRecursiveSequence);
+                                }
+                            } else if i == chars.len() {
+                                if !matches!(tokens.last(), Some(GlobToken::AnySequence)) {
+                                    tokens.push(GlobToken::AnySequence);
+                                }
+                            } else {
                                 return Err(());
                             }
                         } else {
                             return Err(());
-                        }
-                        if !matches!(tokens.last(), Some(GlobToken::AnyRecursiveSequence)) {
-                            tokens.push(GlobToken::AnyRecursiveSequence);
                         }
                     } else {
                         tokens.push(GlobToken::AnySequence);

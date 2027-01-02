@@ -92,7 +92,7 @@ Install from source with `cargo install dotler`.
 
 ## Local files (`~/.config/dotler/`)
 
-`dotler` stores machine-local state under `~/.config/dotler/`. Data files are created lazily when a write needs them, while `dotler.lock` is acquired on CLI subcommands and MCP tool calls:
+`dotler` stores machine-local config and state under `<home>/.config/dotler/` on every platform (`~/.config/dotler/` on Linux, macOS, and BSD; `%USERPROFILE%\.config\dotler\` on Windows—it does not use `$XDG_CONFIG_HOME`, `~/Library/Application Support`, or `%APPDATA%`). This directory is hard-blocked from `dotler.toml` tracking. Data files are created lazily when a write needs them, while `dotler.lock` is acquired on CLI subcommands and MCP tool calls:
 
 - `config.toml`: Registered repository paths, `default_devices`, `default_repo`, and `use_keyring` (created on `dotler init` or `dotler git clone`). See [`config.toml` & Local Files](/dotler/spec/config-and-state/).
 - `state.db`: SQLite (`WAL`) database tracking synced files (`import` / `export` / `tidy`) and remote installations (`git install`).

@@ -24,6 +24,7 @@ files = """
 ```
 
 - `dotler` picks the most specific match: custom device name first, then Linux/BSD distro, then OS family.
+- `dotler.toml` is shared across machines, while each machine declares its own device names (such as `laptop`) in `default_devices` inside [`~/.config/dotler/config.toml`](/dotler/spec/config-and-state/)—or overrides them per run with `-d <name>`.
 - Groups with no path for the current OS are skipped quietly.
 - Local edits are protected: if a file changed on both sides, `dotler` stops instead of overwriting your work.
 
@@ -40,4 +41,10 @@ Groups can start with `~` (home directory) or `.` (current working directory).
 - **Portable home paths (`+t`)**: Mark text files with `+t` (or `+et` / `+eet`) so home paths are saved as `{{ $HOME }}` in Git and turned back into the right home path on every machine.
 - **Cleanup (`tidy`)**: When you change rules, move sub-groups, or stop tracking a file, `dotler tidy` updates the repo and cleans up old entries without deleting your OS files by default.
 
-See [`dotler.toml` Spec](/dotler/spec/dotler-toml/) for the full syntax.
+## Multiple repositories
+
+- Register separate repositories (such as personal and work configs) under `[repos]` in [`~/.config/dotler/config.toml`](/dotler/spec/config-and-state/) via `dotler init` or `dotler git clone`.
+- Run commands from anywhere against your `default_repo`, or target another registered repository with `-r <label>`.
+- When you run `dotler` inside any directory that contains a `dotler.toml`, that repository is picked up automatically.
+
+See [`dotler.toml` Spec](/dotler/spec/dotler-toml/) for repository rules and [`config.toml` & Local Files](/dotler/spec/config-and-state/) for machine-local configuration.

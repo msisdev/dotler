@@ -31,7 +31,7 @@ files = """
 
 - By default, `dotler` stores your vault passphrase in your OS keyring so daily syncs run without prompts.
 - Each vault is stored separately, so multiple repos with different passwords do not clash.
-- On shared servers or machines where you do not want keyring storage, you can turn keyring support off and use terminal prompts or an environment variable instead.
+- On shared servers, headless hosts, or CI where you do not want keyring storage, set `use_keyring = false` in [`~/.config/dotler/config.toml`](/dotler/spec/config-and-state/) and use terminal prompts or `DOTLER_PASSPHRASE` instead.
 
 ## Share one vault across devices
 

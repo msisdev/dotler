@@ -22,12 +22,12 @@ files = """
 """
 ```
 
-- Select dotfiles in `./dotler.toml` using device/OS target paths and 2-column prefix rules (`+` / `-` with `e` / `ee` / `t` modifiers).
+- Select dotfiles in `./dotler.toml` (shared in Git) using device/OS target paths and 2-column prefix rules (`+` / `-` with `e` / `ee` / `t` modifiers).
+- Machine-local settings (registered repositories, active device profiles, and keyring toggle) live separately in `~/.config/dotler/config.toml`, alongside the local SQLite ledger (`~/.config/dotler/state.db`) that `dotler status` and `dotler tidy` use to catch conflicts and clean up orphans.
 - `dotler import` copies dotfiles from your system into the dotler repository.
 - `dotler export` copies dotfiles from the repository back to your system as regular files (no symlinks).
-- `dotler status` and `dotler tidy` track file hashes in a local SQLite ledger (`~/.config/dotler/state.db`) to catch conflicts and clean up orphans.
 
-See [Managing Dotfiles](/dotler/capabilities/managing-dotfiles/) and [`dotler.toml` Spec](/dotler/spec/dotler-toml/).
+See [Managing Dotfiles](/dotler/capabilities/managing-dotfiles/), [`dotler.toml` Spec](/dotler/spec/dotler-toml/), and [`config.toml` & Local Files](/dotler/spec/config-and-state/).
 
 ### Selective encryption & templates
 
